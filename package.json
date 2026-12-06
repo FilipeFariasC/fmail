@@ -1,0 +1,20 @@
+{
+  "name": "fmail",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "FMail - small Cloudflare Worker email broker with AWS SES and Cloudflare Email Service fallback.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "eslint .",
+    "format": "prettier --check .",
+    "format:write": "prettier --write ."
+  }
+}

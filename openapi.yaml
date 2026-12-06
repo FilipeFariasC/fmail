@@ -1,0 +1,251 @@
+openapi: 3.1.0
+info:
+  title: FMail HTTP API
+  version: 1.0.0
+  description: |
+    Optional HTTP interface for FMail. It is disabled by default and must only
+    be enabled with Cloudflare Access authentication, rate limiting, and bounded
+    multipart parsing. The canonical interface is the Service Binding RPC
+    contract; this document mirrors the same send fields for HTTP clients.
+
+    Maximum decoded message size, including the attachment, is 20 MB. At most
+    one attachment is accepted. Only one recipient is accepted in v1.
+servers:
+  - url: https://fmail.example.com
+    description: Placeholder; replace with the environment-specific hostname.
+security:
+  - cloudflareAccess: []
+tags:
+  - name: Email
+    description: Email sending operations.
+paths:
+  /send:
+    post:
+      summary: Send one email
+      operationId: sendEmail
+      description: |
+        Sends one email through the active provider chain. The endpoint is
+        disabled unless HTTP_API_ENABLED is exactly "true" and a valid
+        Cloudflare Access JWT is present.
+
+        The idempotencyKey field is required. Reusing a key with the same request
+        returns the existing result and never resends. Reusing a key with a
+        different request returns 409.
+      tags:
+        - Email
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - idempotencyKey
+                - from
+                - to
+                - subject
+                - content
+                - contentType
+              properties:
+                idempotencyKey:
+                  type: string
+                  minLength: 16
+                  maxLength: 128
+                  description: Opaque key used to prevent duplicate sends.
+                from:
+                  type: string
+                  format: email
+                  description: Verified sender address allowed by configuration.
+                fromDisplayName:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                  description: Optional display name; CR/LF is rejected.
+                to:
+                  type: string
+                  format: email
+                  description: Exactly one recipient in v1.
+                subject:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                  description: Email subject; CR/LF is rejected.
+                content:
+                  type: string
+                  minLength: 1
+                  description: Plain-text or HTML body according to contentType.
+                contentType:
+                  type: string
+                  enum:
+                    - text/plain
+                    - text/html
+                attachment:
+                  type: string
+                  format: binary
+                  description: |
+                    Optional single binary attachment. The multipart part must
+                    include a safe filename and a supported MIME type. The total
+                    decoded message and the attachment are each limited to 20 MB.
+      responses:
+        "200":
+          description: Email accepted by a provider.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SendResult"
+        "202":
+          description: An identical idempotent request is still in progress.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SendResult"
+        "400":
+          description: Malformed multipart request or missing required field.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid Cloudflare Access JWT.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Authenticated caller is not allowed to use the sender or endpoint.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: HTTP interface disabled or route not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: Idempotency key reused with a different request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Total decoded payload or attachment exceeds 20 MB.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Semantic validation failure, suppression error, or suppressed recipient.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Monthly quota exhausted or request rate limited.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Internal failure.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: No active provider or provider configuration unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+components:
+  securitySchemes:
+    cloudflareAccess:
+      type: apiKey
+      in: header
+      name: Cf-Access-Jwt-Assertion
+      description: |
+        Cloudflare Access JWT. The Worker must validate issuer, audience,
+        signature, and expiry. Header presence alone is not authentication.
+  schemas:
+    Broker:
+      type: string
+      enum:
+        - aws-ses
+        - cloudflare-email
+    SendStatus:
+      type: string
+      enum:
+        - PENDING
+        - SENT
+        - FAILED
+        - UNKNOWN
+        - ERROR
+    ErrorCode:
+      type: string
+      enum:
+        - VALIDATION_ERROR
+        - SENDER_NOT_ALLOWED
+        - RECIPIENT_SYNTAX
+        - MX_LOOKUP_FAILED
+        - SUPPRESSION_LOOKUP_ERROR
+        - SUPPRESSED_RECIPIENT
+        - PAYLOAD_TOO_LARGE
+        - UNSUPPORTED_MEDIA_TYPE
+        - QUOTA_EXHAUSTED
+        - PROVIDER_REJECTED
+        - PROVIDER_UNAVAILABLE
+        - IDEMPOTENCY_CONFLICT
+        - ACCESS_UNAUTHORIZED
+        - INTERNAL_ERROR
+    SendResult:
+      type: object
+      required:
+        - sendId
+        - status
+        - broker
+        - requestId
+        - duplicate
+      properties:
+        sendId:
+          type: [string, "null"]
+          description: Opaque send identifier, or null when no record was created.
+        status:
+          $ref: "#/components/schemas/SendStatus"
+        broker:
+          oneOf:
+            - $ref: "#/components/schemas/Broker"
+            - type: "null"
+        providerMessageId:
+          type: string
+          description: Provider message ID when the provider returned one.
+        errorCode:
+          $ref: "#/components/schemas/ErrorCode"
+        requestId:
+          type: string
+          description: Opaque request identifier for support and tracing.
+        duplicate:
+          type: boolean
+          description: True when an existing idempotent result was returned.
+    ErrorEnvelope:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: object
+          required:
+            - code
+            - message
+            - requestId
+          properties:
+            code:
+              $ref: "#/components/schemas/ErrorCode"
+            message:
+              type: string
+              description: Safe, stable message that does not echo request content.
+            requestId:
+              type: string
+              description: Opaque request identifier for support and tracing.

@@ -1,6 +1,6 @@
 # Send sequence
 
-Rendered: [send-sequence.svg](send-sequence.svg)
+Rendered: [send-sequence.svg](send-sequence.svg) · [send-sequence.png](send-sequence.png)
 
 Sequence for a new request with AWS first, Cloudflare fallback on definite rejection, and no fallback on ambiguous acceptance.
 

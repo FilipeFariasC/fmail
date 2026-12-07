@@ -33,7 +33,7 @@ description = "Run typecheck, lint, format check, and tests"
 run = "npm run check"
 
 [tasks.diagrams]
-description = "Render the Mermaid diagrams to SVG"
+description = "Render the Mermaid diagrams to SVG and PNG"
 run = "./scripts/render-diagrams.sh"
 
 [tasks.db-migrate-local]

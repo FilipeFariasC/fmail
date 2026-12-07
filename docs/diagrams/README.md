@@ -2,17 +2,17 @@
 
 Source-controlled Mermaid diagrams for the current implementation.
 
-| Diagram             | Source                                           | Rendered                                           |
-| ------------------- | ------------------------------------------------ | -------------------------------------------------- |
-| Request flow        | [request-flow.md](request-flow.md)               | [request-flow.svg](request-flow.svg)               |
-| Entity relationship | [entity-relationship.md](entity-relationship.md) | [entity-relationship.svg](entity-relationship.svg) |
-| Send sequence       | [send-sequence.md](send-sequence.md)             | [send-sequence.svg](send-sequence.svg)             |
+| Diagram             | Source                                           | SVG                                                | PNG                                                |
+| ------------------- | ------------------------------------------------ | -------------------------------------------------- | -------------------------------------------------- |
+| Request flow        | [request-flow.md](request-flow.md)               | [request-flow.svg](request-flow.svg)               | [request-flow.png](request-flow.png)               |
+| Entity relationship | [entity-relationship.md](entity-relationship.md) | [entity-relationship.svg](entity-relationship.svg) | [entity-relationship.png](entity-relationship.png) |
+| Send sequence       | [send-sequence.md](send-sequence.md)             | [send-sequence.svg](send-sequence.svg)             | [send-sequence.png](send-sequence.png)             |
 
 ## Rendering
 
 The diagrams are Mermaid code blocks in Markdown. GitHub and GitLab render them directly.
 
-Committed SVG artifacts were generated with `@mermaid-js/mermaid-cli` 12.2.0 and Chromium. To regenerate them when Mermaid CLI is installed:
+Committed SVG and PNG artifacts were generated with `@mermaid-js/mermaid-cli` 12.2.0 and Chromium. To regenerate them when Mermaid CLI is installed:
 
 ```sh
 ./scripts/render-diagrams.sh

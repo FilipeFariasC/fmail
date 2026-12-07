@@ -1,6 +1,6 @@
 # Entity relationship
 
-Rendered: [entity-relationship.svg](entity-relationship.svg)
+Rendered: [entity-relationship.svg](entity-relationship.svg) · [entity-relationship.png](entity-relationship.png)
 
 D1 schema for send metadata and provider attempts. The executable source is [`migrations/0001_initial.sql`](../../migrations/0001_initial.sql).
 

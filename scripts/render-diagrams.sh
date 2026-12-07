@@ -1,5 +1,5 @@
 #!/bin/sh
-# Render the source-controlled Mermaid diagrams to SVG.
+# Render the source-controlled Mermaid diagrams to SVG and PNG.
 # Requires mmdc from @mermaid-js/mermaid-cli.
 set -eu
 
@@ -15,15 +15,18 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 for name in request-flow entity-relationship send-sequence; do
   source="$root/docs/diagrams/$name.md"
   mermaid="$tmp/$name.mmd"
-  output="$root/docs/diagrams/$name.svg"
 
   awk 'BEGIN { inside = 0 } /^```mermaid$/ { inside = 1; next } /^```$/ { if (inside) exit } inside { print }' "$source" > "$mermaid"
 
-  if [ -n "${PUPPETEER_CONFIG:-}" ]; then
-    mmdc -i "$mermaid" -o "$output" -p "$PUPPETEER_CONFIG" -b white -t default --size 1600
-  else
-    mmdc -i "$mermaid" -o "$output" -b white -t default --size 1600
-  fi
+  for format in svg png; do
+    output="$root/docs/diagrams/$name.$format"
 
-  echo "rendered $output"
+    if [ -n "${PUPPETEER_CONFIG:-}" ]; then
+      mmdc -i "$mermaid" -o "$output" -p "$PUPPETEER_CONFIG" -b white -t default --size 1600
+    else
+      mmdc -i "$mermaid" -o "$output" -b white -t default --size 1600
+    fi
+
+    echo "rendered $output"
+  done
 done

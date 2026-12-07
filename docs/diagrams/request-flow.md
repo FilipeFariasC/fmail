@@ -1,6 +1,6 @@
 # Request flow
 
-Rendered: [request-flow.svg](request-flow.svg)
+Rendered: [request-flow.svg](request-flow.svg) · [request-flow.png](request-flow.png)
 
 End-to-end path from RPC or HTTP ingress to a provider outcome and D1 metadata.
 

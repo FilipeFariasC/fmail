@@ -1,0 +1,65 @@
+[tools]
+node = "22.23.5"
+
+[env]
+NODE_ENV = "development"
+
+[tasks.install]
+description = "Install the pinned dependency tree"
+run = "npm ci"
+
+[tasks.dev]
+description = "Run the Worker locally"
+run = "npm run dev"
+
+[tasks.test]
+description = "Run the offline test suite"
+run = "npm test"
+
+[tasks.typecheck]
+description = "Type-check the Worker and tests"
+run = "npm run typecheck"
+
+[tasks.lint]
+description = "Lint the project"
+run = "npm run lint"
+
+[tasks.format]
+description = "Format the project"
+run = "npm run format:write"
+
+[tasks.check]
+description = "Run typecheck, lint, format check, and tests"
+run = "npm run check"
+
+[tasks.diagrams]
+description = "Render the Mermaid diagrams to SVG"
+run = "./scripts/render-diagrams.sh"
+
+[tasks.db-migrate-local]
+description = "Apply D1 migrations locally"
+run = "npm run db:migrate:local"
+
+[tasks.db-migrate-staging]
+description = "Apply D1 migrations to the staging database"
+run = "npm run db:migrate:staging"
+
+[tasks.db-migrate-production]
+description = "Apply D1 migrations to the production database"
+run = "npm run db:migrate:production"
+
+[tasks.dry-run-staging]
+description = "Validate the staging Worker bundle and bindings"
+run = "npm run deploy:dry-run:staging"
+
+[tasks.dry-run-production]
+description = "Validate the production Worker bundle and bindings"
+run = "npm run deploy:dry-run:production"
+
+[tasks.deploy-staging]
+description = "Deploy the staging Worker environment"
+run = "npm run deploy:staging"
+
+[tasks.deploy-production]
+description = "Deploy the production Worker environment"
+run = "npm run deploy:production"

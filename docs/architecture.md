@@ -4,7 +4,7 @@
 
 FMail is a single Cloudflare Worker that sends one email per request. It exists to keep a very small sending volume simple while still providing provider fallback, pre-send validation, duplicate protection, and an auditable record of which broker handled each send.
 
-The design target is 300 successful sends per month. This is small enough that a synchronous request path with D1 persistence is preferable to queues or Durable Objects. The architecture can add asynchronous reconciliation later without changing the external contract.
+The design target is 300 successful sends per month in production and 20 in staging. This is small enough that a synchronous request path with D1 persistence is preferable to queues or Durable Objects. The architecture can add asynchronous reconciliation later without changing the external contract.
 
 ## Request path
 
@@ -30,6 +30,19 @@ flowchart TD
     L --> N
     M --> N
 ```
+
+## Implementation map
+
+- `src/index.ts`: WorkerEntrypoint RPC, HTTP dispatch, and scheduled retention.
+- `src/config.ts`: environment parsing, provider activation, and weighted quota allocation.
+- `src/app/email-service.ts`: validation orchestration, idempotency, chain, and outcome recording.
+- `src/app/container.ts`: dependency composition.
+- `src/domain/`: types, validation, HMAC/request hashing, quota, time, and errors.
+- `src/http/`: Cloudflare Access verification, multipart parsing, and HTTP response mapping.
+- `src/mx/`: MX resolver contract and DNS-over-HTTPS implementation.
+- `src/providers/`: AWS SES and Cloudflare Email adapters.
+- `src/storage/`: repository contract and D1 implementation.
+- `migrations/0001_initial.sql`: executable D1 schema.
 
 ## Components
 
@@ -75,6 +88,7 @@ interface EmailProvider {
 ### AWS SES adapter
 
 - Uses the configured `AWS_SES_REGION`.
+- Uses the optional `AWS_SES_CONFIGURATION_SET` when configured.
 - Uses least-privilege credentials from Worker secrets.
 - Uses a raw MIME message when an attachment or HTML alternative requires it.
 - Enforces the SES-specific encoded-message limit before calling the API.
@@ -125,15 +139,15 @@ Rules:
 
 ### Semantic rule
 
-The monthly limit is 300 **successful** sends. Capacity is protected with reservations because concurrent requests must not overshoot the limit.
+The monthly limit is **per environment**: 300 successful sends in production and 20 in staging. Capacity is protected with reservations because concurrent requests must not overshoot the limit. Each environment has separate D1 quota state.
 
 ### Reservation states
 
-| State | Meaning | Counts against capacity |
-| --- | --- | --- |
-| `HELD` | Request is pending or ambiguous | Yes |
-| `CONSUMED` | Send succeeded | Yes |
-| `RELEASED` | Send failed or ended in pre-send `ERROR` | No |
+| State      | Meaning                                  | Counts against capacity |
+| ---------- | ---------------------------------------- | ----------------------- |
+| `HELD`     | Request is pending or ambiguous          | Yes                     |
+| `CONSUMED` | Send succeeded                           | Yes                     |
+| `RELEASED` | Send failed or ended in pre-send `ERROR` | No                      |
 
 `UNKNOWN` stays `HELD` until an operator reconciles it. It does not count as a successful send.
 
@@ -184,7 +198,8 @@ Validation is performed before the first provider call:
 - lowercase domain normalization;
 - recipient MX lookup through a bounded DNS adapter;
 - known suppression-list checks where the provider exposes them;
-- allowed-sender identity check;
+- allowed-sender identity check and optional recipient allowlist;
+- configuration checks for provider selection and quotas;
 - content-type check;
 - header injection rejection;
 - filename and MIME validation;
@@ -209,23 +224,23 @@ It does not store the message body, subject, attachment, plaintext address, raw 
 
 ## Security boundaries
 
-| Boundary | Control |
-| --- | --- |
-| RPC caller to Worker | Service Binding, explicit caller allowlist, no public route |
-| HTTP client to Worker | Cloudflare Access JWT validation, rate limits, disabled by default |
-| Worker to AWS | HTTPS, SigV4, least-privilege IAM, region from environment |
-| Worker to Cloudflare Email | Restricted `send_email` binding, verified sender domain |
-| Worker to D1 | Bound parameter queries, no payload storage |
-| Logs | Opaque IDs and bounded codes only; no PII or secrets |
-| Secrets | Worker secrets, rotation, no config/source/log exposure |
+| Boundary                   | Control                                                                     |
+| -------------------------- | --------------------------------------------------------------------------- |
+| RPC caller to Worker       | Service Binding, explicit caller allowlist, no public route                 |
+| HTTP client to Worker      | Cloudflare Access JWT validation, disabled by default, platform rate limits |
+| Worker to AWS              | HTTPS, SigV4, least-privilege IAM, region from environment                  |
+| Worker to Cloudflare Email | Restricted `send_email` binding, verified sender domain                     |
+| Worker to D1               | Bound parameter queries, no payload storage                                 |
+| Logs                       | Opaque IDs and bounded codes only; no PII or secrets                        |
+| Secrets                    | Worker secrets, rotation, no config/source/log exposure                     |
 
 ## Environments
 
-- **Local:** workerd/Miniflare, local D1, fake providers, fake DNS resolver.
-- **Non-production:** separate D1 database, sender identity, Access application, AWS credentials, and region.
-- **Production:** AWS enabled, Cloudflare disabled initially, D1 production database, production secrets, alerts, retention cron.
+- **Local:** top-level Wrangler config, workerd/Miniflare, local D1, fake providers, fake DNS resolver.
+- **Staging:** `--env staging`, separate `fmail-email-sender-staging` Worker, `fmail-staging` D1, restricted test sender/recipient, separate secrets, AWS identity, and region; quota 20.
+- **Production:** `--env production`, separate `fmail-email-sender-production` Worker, `fmail-production` D1, production secrets, AWS identity, and region; AWS enabled and Cloudflare disabled initially; quota 300.
 
-No environment shares secrets, databases, or sender identities.
+No environment shares secrets, databases, sender identities, API tokens, or quota state. See [`deployment.md`](deployment.md) for the setup recipe.
 
 ## Observability
 
@@ -257,5 +272,8 @@ Logs must not contain addresses, subjects, content, attachments, tokens, or raw 
 - [`api-contract.md`](api-contract.md)
 - [`schema-plan.md`](schema-plan.md)
 - [`data-and-privacy.md`](data-and-privacy.md)
+- [`deployment.md`](deployment.md)
+- [`manual-cloud-setup.md`](manual-cloud-setup.md)
+- [`diagrams/README.md`](diagrams/README.md)
 - [`operations.md`](operations.md)
 - [`adr/0001-provider-chain.md`](adr/0001-provider-chain.md)

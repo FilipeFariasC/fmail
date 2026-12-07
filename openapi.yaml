@@ -113,13 +113,19 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "403":
-          description: Authenticated caller is not allowed to use the sender or endpoint.
+          description: Authenticated caller is not allowed to use the sender, recipient, or endpoint.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "404":
           description: HTTP interface disabled or route not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "405":
+          description: HTTP method other than POST.
           content:
             application/json:
               schema:
@@ -155,7 +161,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "503":
-          description: No active provider or provider configuration unavailable.
+          description: Provider unavailable, ambiguous provider result, or no active provider.
           content:
             application/json:
               schema:
@@ -188,6 +194,7 @@ components:
       enum:
         - VALIDATION_ERROR
         - SENDER_NOT_ALLOWED
+        - RECIPIENT_NOT_ALLOWED
         - RECIPIENT_SYNTAX
         - MX_LOOKUP_FAILED
         - SUPPRESSION_LOOKUP_ERROR
@@ -199,6 +206,9 @@ components:
         - PROVIDER_UNAVAILABLE
         - IDEMPOTENCY_CONFLICT
         - ACCESS_UNAUTHORIZED
+        - NOT_FOUND
+        - METHOD_NOT_ALLOWED
+        - CONFIGURATION_ERROR
         - INTERNAL_ERROR
     SendResult:
       type: object

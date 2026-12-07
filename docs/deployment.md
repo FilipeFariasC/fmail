@@ -1,0 +1,243 @@
+# FMail deployment and environment setup
+
+## Scope
+
+This is a deployment recipe for infrastructure that **you** create and own. The repository does not create Cloudflare or AWS resources, and no production deployment is automated. For the detailed click-by-click and CLI manual, see [`manual-cloud-setup.md`](manual-cloud-setup.md).
+
+Each profile must have its own Worker environment, D1 database, sender identity, credentials, API tokens, and quota. Nothing is shared between staging and production.
+
+## Environment matrix
+
+| Profile    | Wrangler target    | Worker                          | D1                 | Send binding                                | Providers                                | Quota |
+| ---------- | ------------------ | ------------------------------- | ------------------ | ------------------------------------------- | ---------------------------------------- | ----- |
+| Local      | top-level config   | `fmail-email-sender`            | `fmail` (local)    | local `EMAIL`                               | local/fake                               | 300   |
+| Staging    | `--env staging`    | `fmail-email-sender-staging`    | `fmail-staging`    | `EMAIL` restricted to `qa@example.net`      | AWS first; Cloudflare disabled initially | 20    |
+| Production | `--env production` | `fmail-email-sender-production` | `fmail-production` | `EMAIL` restricted to the production sender | AWS first; Cloudflare disabled initially | 300   |
+
+Placeholders in `wrangler.jsonc` must be replaced with your resource IDs and verified addresses. `send_email` bindings are not inherited by Wrangler environments, so each profile declares its own. The defaults expect SES configuration sets `fmail-staging` and `fmail-production`; local configuration is optional.
+
+## Isolation rules
+
+- Separate D1 database per profile.
+- Separate sender identity and sending-domain onboarding per profile.
+- Separate AWS credentials and SES region per profile.
+- Separate Cloudflare API token per profile.
+- Separate `ADDRESS_HASH_KEY` per profile.
+- Separate Cloudflare Access application per profile when HTTP is enabled.
+- Separate quota accounting because each profile has its own D1.
+- No shared secrets, databases, or provider identities across environments.
+
+## Prerequisites
+
+- mise and the pinned Node.js toolchain.
+- A Cloudflare account with Workers, D1, and Email Sending access.
+- An AWS account with SES access in the selected region.
+- Verified sending domains for each provider.
+- Cloudflare API token with **Email Sending Read** for suppression lookups.
+- Optional Cloudflare Access application for the HTTP interface.
+- The repository checked out with `main` as the base.
+
+## 1. Create Cloudflare D1 databases
+
+Create one database per environment:
+
+```sh
+wrangler d1 create fmail-staging
+wrangler d1 create fmail-production
+```
+
+Copy each returned database ID into the matching `d1_databases` entry in `wrangler.jsonc`. Do not reuse the local `fmail` database for a cloud environment.
+
+## 2. Configure sending identities
+
+For each environment:
+
+1. Onboard the sender domain in Cloudflare Email Sending.
+2. Verify the same sender domain or address in AWS SES.
+3. Update `ALLOWED_SENDERS` and the `send_email` binding allowlists in `wrangler.jsonc`.
+4. Keep staging restricted to `qa@example.net` until a different test recipient is approved.
+5. Leave `CLOUDFLARE_EMAIL_ENABLED=false` initially in production.
+
+The staging binding is intentionally destination-restricted:
+
+```jsonc
+"send_email": [
+  {
+    "name": "EMAIL",
+    "allowed_destination_addresses": ["qa@example.net"]
+  }
+]
+```
+
+Production restricts the sender instead, while the application validates the recipient and sender:
+
+```jsonc
+"send_email": [
+  {
+    "name": "EMAIL",
+    "allowed_sender_addresses": ["noreply@example.com"]
+  }
+]
+```
+
+## 3. Configure Cloudflare Access
+
+Enable HTTP only after creating a separate Access application for the environment. Set:
+
+- `HTTP_API_ENABLED=true`
+- `CLOUDFLARE_ACCESS_ISSUER`
+- `CLOUDFLARE_ACCESS_AUDIENCE`
+
+The Worker validates the `Cf-Access-Jwt-Assertion` JWT, including issuer, audience, signature, and expiry. Keep `HTTP_API_ENABLED=false` until those values are configured.
+
+## 4. Configure AWS SES
+
+For each environment:
+
+1. Select the region used by `AWS_SES_REGION`.
+2. Verify the sender identity or domain.
+3. Request production access if the account is in the SES sandbox.
+4. Confirm the account-level suppression list is enabled.
+5. Create a dedicated IAM principal with least privilege.
+6. Create an SES configuration set and set `AWS_SES_CONFIGURATION_SET` to its name.
+
+Configuration sets are optional in code, but recommended per environment:
+
+```sh
+aws sesv2 create-configuration-set \
+  --configuration-set-name fmail-staging \
+  --region us-east-1
+
+aws sesv2 create-configuration-set \
+  --configuration-set-name fmail-production \
+  --region us-east-1
+```
+
+The names above match the staging and production defaults in `wrangler.jsonc`. The configuration set must exist in the same region as the verified SES identity. To publish bounce/complaint events, add an event destination (for example EventBridge) in AWS. FMail does not consume those events in this version; they are for monitoring and future reconciliation.
+
+If you use a different configuration-set name, update `AWS_SES_CONFIGURATION_SET` in the corresponding Wrangler environment.
+
+A minimal starting policy, to validate against the SES v2 API and your identity scope:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["ses:SendEmail", "ses:GetSuppressedDestination"],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+Verify the exact actions in the IAM policy simulator before production. Prefer short-lived credentials where your deployment process supports them; the Worker configuration accepts an optional `AWS_SESSION_TOKEN`.
+
+## 5. Set environment secrets
+
+Run these separately for staging and production. Use different values for every profile.
+
+```sh
+wrangler secret put --env staging AWS_ACCESS_KEY_ID
+wrangler secret put --env staging AWS_SECRET_ACCESS_KEY
+wrangler secret put --env staging AWS_SESSION_TOKEN          # optional
+wrangler secret put --env staging ADDRESS_HASH_KEY
+wrangler secret put --env staging CLOUDFLARE_ACCOUNT_ID
+wrangler secret put --env staging CLOUDFLARE_API_TOKEN
+wrangler secret put --env staging CLOUDFLARE_ACCESS_AUDIENCE
+wrangler secret put --env staging CLOUDFLARE_ACCESS_ISSUER
+```
+
+```sh
+wrangler secret put --env production AWS_ACCESS_KEY_ID
+wrangler secret put --env production AWS_SECRET_ACCESS_KEY
+wrangler secret put --env production AWS_SESSION_TOKEN       # optional
+wrangler secret put --env production ADDRESS_HASH_KEY
+wrangler secret put --env production CLOUDFLARE_ACCOUNT_ID
+wrangler secret put --env production CLOUDFLARE_API_TOKEN
+wrangler secret put --env production CLOUDFLARE_ACCESS_AUDIENCE
+wrangler secret put --env production CLOUDFLARE_ACCESS_ISSUER
+```
+
+`ADDRESS_HASH_KEY` must be at least 32 characters. Rotating it breaks lookups of existing address HMACs, so treat it as long-lived and environment-specific.
+
+## 6. Local development
+
+Create `.dev.vars` from `.env.example` and replace every placeholder. Use local D1 and avoid live provider credentials for tests.
+
+```sh
+mise trust
+mise install
+mise run install
+mise run db-migrate-local
+mise run check
+mise run dev
+```
+
+Local tests use fake providers and a fake MX resolver. No default test calls AWS, Cloudflare, or external DNS.
+
+## 7. Apply migrations
+
+Apply the migration before deploying code that depends on it:
+
+```sh
+mise run db-migrate-local
+mise run db-migrate-staging
+mise run db-migrate-production
+```
+
+Each command targets a different D1 database. Confirm the database name in the command output. Back up production before destructive schema changes.
+
+## 8. Dry-run and deploy
+
+Validate staging first:
+
+```sh
+mise run dry-run-staging
+mise run deploy-staging
+```
+
+Check that the dry-run output shows:
+
+- `env.DB` as `fmail-staging`;
+- the staged `EMAIL` destination restriction;
+- `AWS_SES_ENABLED=true`;
+- `CLOUDFLARE_EMAIL_ENABLED=false`;
+- `MONTHLY_EMAIL_LIMIT=20`;
+- the intended `AWS_SES_REGION`;
+- `AWS_SES_CONFIGURATION_SET=fmail-staging`.
+
+Then validate production:
+
+```sh
+mise run dry-run-production
+mise run deploy-production
+```
+
+Production must show `env.DB` as `fmail-production`, `MONTHLY_EMAIL_LIMIT=300`, `AWS_SES_CONFIGURATION_SET=fmail-production`, and the production sender restriction. Do not deploy production before staging verification.
+
+## 9. Verification checklist
+
+- Staging sends only to `qa@example.net`; another recipient returns `RECIPIENT_NOT_ALLOWED`.
+- AWS is attempted first; Cloudflare fallback is skipped while disabled.
+- A suppression lookup failure returns `ERROR` and does not send.
+- A provider timeout becomes `UNKNOWN` and does not fall back.
+- Idempotency prevents duplicate sends.
+- Staging quota is 20; production quota is 300.
+- D1 records store broker, source, status, HMAC addresses, and domains, but no body, subject, or attachment.
+- Retention is six months and the Cron Trigger is present.
+- HTTP returns 404 while disabled; when enabled, missing Access authentication returns 401.
+- Logs contain no addresses, content, tokens, or raw provider responses.
+
+## 10. Rollback
+
+- Revert the Worker to the previous version.
+- Disable the failing provider through environment variables.
+- Apply a compensating migration; never edit an applied migration.
+- Restore D1 only from a verified backup with approval.
+- Do not force-push or rewrite shared Git history.
+
+## Quota note
+
+Each environment has independent D1 quota accounting. Production is limited to 300 successful sends/month; staging is limited to 20. If a single aggregate cap across environments is required, that needs shared quota state, which conflicts with fully isolated environment resources.

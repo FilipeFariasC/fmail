@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest";
+import { AccessError } from "../src/domain/errors";
+import { Hasher } from "../src/domain/hash";
+import { handleHttp } from "../src/http/handler";
+import { SequentialIds, serviceConfig } from "./helpers";
+
+const hashKey = "test-address-hash-key-change-me-123456";
+
+function form(): FormData {
+  const data = new FormData();
+  data.set("idempotencyKey", "idempotency-key-123456");
+  data.set("from", "sender@example.com");
+  data.set("to", "recipient@example.net");
+  data.set("subject", "Hello");
+  data.set("content", "Hello world");
+  data.set("contentType", "text/plain");
+  return data;
+}
+
+describe("handleHttp", () => {
+  it("fails closed when HTTP is disabled", async () => {
+    const response = await handleHttp(
+      new Request("https://example.com/send", { method: "POST", body: form() }),
+      {
+        config: serviceConfig({ httpEnabled: false }),
+        emailService: { send: async () => Promise.reject(new Error("must not be called")) },
+        accessVerifier: null,
+        hasher: new Hasher(hashKey),
+        ids: new SequentialIds(),
+      },
+    );
+
+    expect(response.status).toBe(404);
+  });
+
+  it("rejects an unauthenticated request when HTTP is enabled", async () => {
+    const response = await handleHttp(
+      new Request("https://example.com/send", { method: "POST", body: form() }),
+      {
+        config: serviceConfig({
+          httpEnabled: true,
+          access: { issuer: "https://test.cloudflareaccess.com", audience: "test" },
+        }),
+        emailService: { send: async () => Promise.reject(new Error("must not be called")) },
+        accessVerifier: { verify: async () => Promise.reject(new AccessError()) },
+        hasher: new Hasher(hashKey),
+        ids: new SequentialIds(),
+      },
+    );
+
+    expect(response.status).toBe(401);
+  });
+
+  it("passes the Access identity hash and returns a successful result", async () => {
+    let identityHmac: string | null = null;
+    const response = await handleHttp(
+      new Request("https://example.com/send", { method: "POST", body: form() }),
+      {
+        config: serviceConfig({
+          httpEnabled: true,
+          access: { issuer: "https://test.cloudflareaccess.com", audience: "test" },
+        }),
+        emailService: {
+          send: async (_input, source, requestId = "request-1") => {
+            identityHmac = source.identityHmac;
+            return {
+              sendId: "send-1",
+              status: "SENT",
+              broker: "aws-ses",
+              requestId,
+              duplicate: false,
+            };
+          },
+        },
+        accessVerifier: { verify: async () => "user-1" },
+        hasher: new Hasher(hashKey),
+        ids: new SequentialIds(),
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(identityHmac).not.toBeNull();
+    expect(identityHmac).not.toBe("user-1");
+  });
+});

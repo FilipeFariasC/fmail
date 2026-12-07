@@ -6,12 +6,18 @@
 # Note that environment variables can be set in several places
 # See https://docs.gitlab.com/ci/variables/#cicd-variable-precedence
 stages:
-- test
-- secret-detection
+  - test
+  - secret-detection
 sast:
   stage: test
+verify:
+  stage: test
+  image: node:22
+  script:
+    - npm ci
+    - npm run check
 include:
-- template: Security/SAST.gitlab-ci.yml
-- template: Security/Secret-Detection.gitlab-ci.yml
+  - template: Security/SAST.gitlab-ci.yml
+  - template: Security/Secret-Detection.gitlab-ci.yml
 secret_detection:
   stage: secret-detection

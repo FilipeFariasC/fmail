@@ -2,7 +2,7 @@
 
 ## Status
 
-Design only. This document is not a migration and must not be applied. The `dba` handoff owns the executable migration, indexes, constraints, and local verification.
+Implemented by [`migrations/0001_initial.sql`](../migrations/0001_initial.sql). The test harness applies the migration to local D1 and exercises reservation, idempotency, broker switching, error storage, and retention. The migration is authoritative; the SQL below is the design reference for changes owned by the `dba` handoff.
 
 ## Principles
 

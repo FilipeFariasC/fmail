@@ -8,7 +8,7 @@
   "workers_dev": false,
   "preview_urls": false,
   "observability": {
-    "enabled": true
+    "enabled": true,
   },
   "vars": {
     "EMAIL_PROVIDER_ORDER": "aws,cloudflare",
@@ -21,15 +21,17 @@
     "MAX_MESSAGE_BYTES": "20000000",
     "RETENTION_MONTHS": "6",
     "AWS_SES_REGION": "us-east-1",
+    "AWS_SES_CONFIGURATION_SET": "",
     "ALLOWED_SENDERS": "noreply@example.com",
-    "HTTP_API_ENABLED": "false"
+    "ALLOWED_RECIPIENTS": "qa@example.net",
+    "HTTP_API_ENABLED": "false",
   },
   "send_email": [
     {
       "name": "EMAIL",
       // Replace with the verified sender address(es) for this environment.
-      "allowed_sender_addresses": ["noreply@example.com"]
-    }
+      "allowed_sender_addresses": ["noreply@example.com"],
+    },
   ],
   "d1_databases": [
     {
@@ -37,15 +39,64 @@
       "database_name": "fmail",
       // Replace with the environment-specific D1 database ID.
       "database_id": "00000000-0000-0000-0000-000000000000",
-      "migrations_dir": "migrations"
-    }
+      "migrations_dir": "migrations",
+    },
   ],
   "triggers": {
     // Daily retention cleanup. The Worker must also enforce this during send.
-    "crons": ["0 3 * * *"]
+    "crons": ["0 3 * * *"],
   },
   "env": {
+    "staging": {
+      "name": "fmail-email-sender-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "observability": {
+        "enabled": true,
+      },
+      "vars": {
+        "EMAIL_PROVIDER_ORDER": "aws,cloudflare",
+        "AWS_SES_ENABLED": "true",
+        "CLOUDFLARE_EMAIL_ENABLED": "false",
+        "AWS_QUOTA_WEIGHT": "2",
+        "CLOUDFLARE_QUOTA_WEIGHT": "1",
+        "MONTHLY_EMAIL_LIMIT": "20",
+        "MONTHLY_EMAIL_WARN_THRESHOLD": "18",
+        "MAX_MESSAGE_BYTES": "20000000",
+        "RETENTION_MONTHS": "6",
+        "AWS_SES_REGION": "us-east-1",
+        "AWS_SES_CONFIGURATION_SET": "fmail-staging",
+        "ALLOWED_SENDERS": "staging@example.com",
+        "ALLOWED_RECIPIENTS": "qa@example.net",
+        "HTTP_API_ENABLED": "false",
+      },
+      "send_email": [
+        {
+          "name": "EMAIL",
+          // Staging may only send to the verified test recipient.
+          "allowed_destination_addresses": ["qa@example.net"],
+        },
+      ],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "fmail-staging",
+          // Replace with the staging D1 database ID.
+          "database_id": "00000000-0000-0000-0000-000000000000",
+          "migrations_dir": "migrations",
+        },
+      ],
+      "triggers": {
+        "crons": ["0 3 * * *"],
+      },
+    },
     "production": {
+      "name": "fmail-email-sender-production",
+      "workers_dev": false,
+      "preview_urls": false,
+      "observability": {
+        "enabled": true,
+      },
       "vars": {
         "EMAIL_PROVIDER_ORDER": "aws,cloudflare",
         "AWS_SES_ENABLED": "true",
@@ -57,18 +108,30 @@
         "MAX_MESSAGE_BYTES": "20000000",
         "RETENTION_MONTHS": "6",
         "AWS_SES_REGION": "us-east-1",
+        "AWS_SES_CONFIGURATION_SET": "fmail-production",
         "ALLOWED_SENDERS": "noreply@example.com",
-        "HTTP_API_ENABLED": "false"
+        "ALLOWED_RECIPIENTS": "",
+        "HTTP_API_ENABLED": "false",
       },
+      "send_email": [
+        {
+          "name": "EMAIL",
+          // Replace with the verified production sender address(es).
+          "allowed_sender_addresses": ["noreply@example.com"],
+        },
+      ],
       "d1_databases": [
         {
           "binding": "DB",
           "database_name": "fmail-production",
           // Replace with the production D1 database ID.
           "database_id": "00000000-0000-0000-0000-000000000000",
-          "migrations_dir": "migrations"
-        }
-      ]
-    }
-  }
+          "migrations_dir": "migrations",
+        },
+      ],
+      "triggers": {
+        "crons": ["0 3 * * *"],
+      },
+    },
+  },
 }

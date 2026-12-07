@@ -2,38 +2,56 @@
 
 ## Scope
 
-Runbook for configuration, provider enablement, quota handling, unknown reconciliation, retention, secrets, deployment, and rollback. Commands are documented for the implementation phase; none were executed during scaffolding.
+Runbook for configuration, provider enablement, quota handling, unknown reconciliation, retention, secrets, deployment, and rollback. The Worker, migration, and offline checks are implemented; no production deployment has been performed. See [`deployment.md`](deployment.md) for the short AWS/Cloudflare recipe, [`manual-cloud-setup.md`](manual-cloud-setup.md) for the detailed manual setup guide, and [`diagrams/README.md`](diagrams/README.md) for the flow, ER, and sequence diagrams.
+
+## Environment profiles
+
+| Profile    | Wrangler           | D1                 | Send binding                 | Quota |
+| ---------- | ------------------ | ------------------ | ---------------------------- | ----- |
+| Local      | top-level          | `fmail` local      | local `EMAIL`                | 300   |
+| Staging    | `--env staging`    | `fmail-staging`    | destination `qa@example.net` | 20    |
+| Production | `--env production` | `fmail-production` | production sender            | 300   |
+
+Resources, secrets, sender identities, API tokens, and quotas are independent per profile.
 
 ## Configuration
 
 ### Non-secret variables
 
-| Variable | Default | Notes |
-| --- | --- | --- |
-| `EMAIL_PROVIDER_ORDER` | `aws,cloudflare` | Filtered to active providers. |
-| `AWS_SES_ENABLED` | `true` | Must be `true` or `false`. |
-| `CLOUDFLARE_EMAIL_ENABLED` | `false` | Keep false in initial production. |
-| `AWS_QUOTA_WEIGHT` | `2` | Positive integer. |
-| `CLOUDFLARE_QUOTA_WEIGHT` | `1` | Positive integer. |
-| `MONTHLY_EMAIL_LIMIT` | `300` | Positive integer. |
-| `MONTHLY_EMAIL_WARN_THRESHOLD` | `270` | Must be below the global limit. |
-| `MAX_MESSAGE_BYTES` | `20000000` | 20 MB decoded total. |
-| `RETENTION_MONTHS` | `6` | Must be 6 for the approved retention. |
-| `AWS_SES_REGION` | environment value | Example only: `us-east-1`. |
-| `ALLOWED_SENDERS` | environment value | Comma-separated verified senders. |
-| `HTTP_API_ENABLED` | `false` | Must be exactly `true` to enable HTTP. |
+| Variable                       | Default           | Notes                                              |
+| ------------------------------ | ----------------- | -------------------------------------------------- |
+| `EMAIL_PROVIDER_ORDER`         | `aws,cloudflare`  | Filtered to active providers.                      |
+| `AWS_SES_ENABLED`              | `true`            | Must be `true` or `false`.                         |
+| `CLOUDFLARE_EMAIL_ENABLED`     | `false`           | Keep false in initial production.                  |
+| `AWS_QUOTA_WEIGHT`             | `2`               | Positive integer.                                  |
+| `CLOUDFLARE_QUOTA_WEIGHT`      | `1`               | Positive integer.                                  |
+| `MONTHLY_EMAIL_LIMIT`          | `300`             | Positive integer.                                  |
+| `MONTHLY_EMAIL_WARN_THRESHOLD` | `270`             | Must be below the global limit.                    |
+| `MAX_MESSAGE_BYTES`            | `20000000`        | 20 MB decoded total.                               |
+| `RETENTION_MONTHS`             | `6`               | Must be 6 for the approved retention.              |
+| `AWS_SES_REGION`               | environment value | Example only: `us-east-1`.                         |
+| `AWS_SES_CONFIGURATION_SET`    | empty             | Optional SES configuration set, per environment.   |
+| `ALLOWED_SENDERS`              | environment value | Comma-separated verified senders.                  |
+| `ALLOWED_RECIPIENTS`           | empty             | Optional recipient allowlist; set for staging.     |
+| `HTTP_API_ENABLED`             | `false`           | Must be exactly `true` to enable HTTP.             |
+| `CLOUDFLARE_ACCOUNT_ID`        | environment value | Required when Cloudflare Email Service is enabled. |
 
 ### Secrets
 
-Set with `wrangler secret put`:
+Set the same keys separately for staging and production with `wrangler secret put`:
 
 ```sh
-wrangler secret put AWS_ACCESS_KEY_ID
-wrangler secret put AWS_SECRET_ACCESS_KEY
-wrangler secret put ADDRESS_HASH_KEY
-wrangler secret put CLOUDFLARE_ACCESS_AUDIENCE
-wrangler secret put CLOUDFLARE_ACCESS_ISSUER
+wrangler secret put --env staging AWS_ACCESS_KEY_ID
+wrangler secret put --env staging AWS_SECRET_ACCESS_KEY
+wrangler secret put --env staging AWS_SESSION_TOKEN          # optional, temporary credentials
+wrangler secret put --env staging ADDRESS_HASH_KEY
+wrangler secret put --env staging CLOUDFLARE_ACCOUNT_ID      # required when Cloudflare is enabled
+wrangler secret put --env staging CLOUDFLARE_API_TOKEN       # required when Cloudflare is enabled
+wrangler secret put --env staging CLOUDFLARE_ACCESS_AUDIENCE
+wrangler secret put --env staging CLOUDFLARE_ACCESS_ISSUER
 ```
+
+Repeat with `--env production` for production. Never reuse staging secrets in production. The Cloudflare API token needs at least the **Email Sending Read** permission for suppression lookups. The AWS principal needs only the SES send and suppression-read actions required for the configured region; validate the exact IAM actions against the SES v2 API before production.
 
 Never place these values in `wrangler.jsonc`, D1, source, logs, or `.env` committed to Git. `.env.example` contains placeholders only.
 
@@ -50,6 +68,7 @@ The Worker must reject invalid configuration before handling sends:
 - retention is exactly six months;
 - AWS region is non-empty when AWS is enabled;
 - `ALLOWED_SENDERS` is non-empty;
+- `ALLOWED_RECIPIENTS`, when set, contains valid addresses;
 - HTTP is disabled unless Access configuration is present.
 
 Invalid configuration fails closed. It must not silently disable validation.
@@ -64,12 +83,12 @@ AWS_SES_ENABLED=true
 CLOUDFLARE_EMAIL_ENABLED=false
 ```
 
-AWS receives the full 300 allocation.
+AWS receives the full environment allocation: 300 in production and 20 in staging. Verify SES identity/domain, region, suppression-read permission, and whether the account is still in the sandbox before production. Create the environment's SES configuration set and set `AWS_SES_CONFIGURATION_SET`; see [`deployment.md`](deployment.md).
 
 ### Add Cloudflare fallback
 
-1. Verify the Cloudflare sending domain and `send_email` binding.
-2. Verify `allowed_sender_addresses` includes the configured senders.
+1. Verify the Cloudflare sending domain and the environment's `send_email` binding.
+2. Verify the binding restrictions: staging destination `qa@example.net`; production sender allowlist.
 3. Set `CLOUDFLARE_EMAIL_ENABLED=true`.
 4. Keep weights at `2:1` unless a different allocation is approved.
 5. Deploy to non-production and run a synthetic send.
@@ -83,7 +102,7 @@ Set its enable flag to `false` and redeploy. In-flight `UNKNOWN` records remain 
 
 ### Allocation
 
-With both providers active and weights `2:1`:
+With both providers active and weights `2:1`, production limits are:
 
 ```text
 AWS: 200
@@ -91,11 +110,11 @@ Cloudflare: 100
 Global: 300
 ```
 
-Only `SENT` counts as successful usage. `PENDING` and `UNKNOWN` hold capacity. `FAILED` and `ERROR` release it.
+Staging uses the same weights with a global limit of 20. Each environment has independent D1 quota accounting. Only `SENT` counts as successful usage. `PENDING` and `UNKNOWN` hold capacity. `FAILED` and `ERROR` release it.
 
 ### Warning threshold
 
-Alert when successful sends plus held reservations reach 270 in the UTC month. Do not wait until 300 to investigate.
+Alert when successful sends plus held reservations reach 270 in production or 18 in staging for the UTC month. Do not wait until the hard limit to investigate.
 
 ### Exhaustion
 
@@ -113,6 +132,15 @@ Alert when successful sends plus held reservations reach 270 in the UTC month. D
 5. Never resend automatically from a reconciliation job.
 6. Record the operator and reason in an audit channel outside the message payload.
 
+### Reconciliation of stale `PENDING`
+
+A Worker crash after reservation but before an outcome can leave a `PENDING`/`HELD` row. Treat it like an ambiguous result:
+
+1. Find `PENDING` rows older than the expected provider timeout.
+2. Check the provider and attempt record.
+3. Mark `SENT`/`CONSUMED` only when acceptance is proven; otherwise mark `FAILED`/`RELEASED`.
+4. Never retry the same idempotency key automatically.
+
 ## Suppression handling
 
 - A recipient on a known suppression list is rejected before sending.
@@ -125,7 +153,7 @@ Alert when successful sends plus held reservations reach 270 in the UTC month. D
 
 - `expires_at` is six months after creation.
 - The daily Cron Trigger deletes expired rows.
-- Verify the job’s deleted count and D1 error rate.
+- Verify the job’s affected-row count (including cascaded attempts) and D1 error rate.
 - Confirm `provider_attempts` rows are removed by cascade.
 - Backups and provider logs require separate retention verification.
 
@@ -158,15 +186,29 @@ Dashboards must use aggregate counts only. Do not add address, subject, content,
 
 ## Deployment
 
-1. Run type checks, lint, and offline tests.
-2. Apply D1 migrations before deploying dependent code.
-3. Run `wrangler deploy --dry-run` and review bindings and vars.
-4. Deploy to non-production.
-5. Verify configuration, Access, D1, and a synthetic send.
-6. Promote to production.
+1. Run `mise run check`.
+2. Apply the staging migration before deploying staging:
+   ```sh
+   mise run db-migrate-staging
+   ```
+3. Validate staging bindings:
+   ```sh
+   mise run dry-run-staging
+   ```
+4. Deploy staging:
+   ```sh
+   mise run deploy-staging
+   ```
+5. Verify configuration, Access, staging D1, the `qa@example.net` recipient restriction, and a controlled send.
+6. Apply the production migration, validate, and deploy:
+   ```sh
+   mise run db-migrate-production
+   mise run dry-run-production
+   mise run deploy-production
+   ```
 7. Verify quota, provider, and error signals.
 
-No deployment was performed during scaffolding.
+The GitLab `verify` job runs `npm ci` and `npm run check`. No deployment has been performed.
 
 ## Rollback
 
@@ -189,29 +231,21 @@ No deployment was performed during scaffolding.
 
 ## Local development
 
-After dependencies are pinned:
-
 ```sh
-npm install
-npm run typecheck
-npm test
-npm run lint
-npm run format
-npm run dev
+mise trust
+mise install
+mise run install
+mise run db-migrate-local
+mise run check
+mise run dev
 ```
 
-Tests must use local D1 and fakes. Do not use production credentials or real recipient addresses.
+`mise run install` uses the committed lockfile. Create `.dev.vars` from `.env.example` for local secrets; never commit it. Tests must use local D1 and fakes, never staging or production credentials or real recipient addresses. The CI `verify` job runs the same `npm run check`.
 
-## Git handoff
+## Git workflow
 
-The repository is not initialized and no remotes are configured. After the GitLab and GitHub URLs are confirmed:
-
-```sh
-sh <git-skill-path>/scripts/git-init-project.sh <target> <gitlab-url> <github-url> main
-```
-
-This requires a separate approval gate. Do not overwrite existing remotes. Do not commit or push until explicitly authorized.
+GitLab is the primary remote and GitHub is the mirror; `origin` pushes to both. Integrate changes through the GitLab Flow and run `mise run check` before proposing a merge. Do not force-push or overwrite remote work.
 
 ## Current state
 
-No application code, migrations, tests, CI/CD, infrastructure, or remotes exist. No cloud or Git mutation has been performed.
+The Worker, D1 migration, offline tests, mise tasks, staging/production profiles, and documentation are implemented. No Cloudflare or AWS resource has been created or changed, and no production deployment has occurred.

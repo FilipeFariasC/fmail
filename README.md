@@ -1,12 +1,12 @@
 # FMail
 
-FMail é um serviço pequeno de envio de e-mail executado em Cloudflare Workers. Ele expõe uma única interface de envio por Service Binding RPC e, opcionalmente, por HTTP multipart autenticado com Cloudflare Access. O envio usa uma cadeia ordenada de provedores, com AWS SES como primeiro provedor e Cloudflare Email Service como alternativa.
+FMail é um serviço pequeno de envio de e-mail executado em Cloudflare Workers. Ele expõe a mesma interface de envio por Service Binding RPC e, opcionalmente, por HTTP multipart autenticado com Cloudflare Access. O envio usa uma cadeia ordenada de provedores, com AWS SES como primeiro provedor e Cloudflare Email Service como alternativa.
 
-> **Estado atual:** scaffold de planejamento. Este repositório ainda não contém código de aplicação, migrações, testes de comportamento, dependências fixadas ou configuração de remotes Git.
+> **Estado atual:** implementação inicial concluída. O Worker, os adaptadores de provedor, o D1, as migrações e os testes offline estão no repositório. Ainda não há deploy de produção nem recursos Cloudflare/AWS provisionados.
 
 ## Objetivo
 
-- Enviar até 300 e-mails bem-sucedidos por mês, com limite global.
+- Enviar até 300 e-mails bem-sucedidos por mês em produção, com limite por ambiente.
 - Priorizar AWS SES em produção.
 - Manter Cloudflare Email Service desabilitado em produção inicialmente.
 - Validar remetente, destinatário, domínio, conteúdo e anexos antes do envio.
@@ -35,49 +35,61 @@ Chamador autorizado
                  registro do resultado
 ```
 
-O Worker não possui rota pública por padrão. O HTTP só deve ser habilitado com autenticação Cloudflare Access, limite de requisições e parsing multipart limitado.
+O Worker não possui rota pública por padrão. O HTTP só é habilitado com `HTTP_API_ENABLED=true` e exige um JWT válido do Cloudflare Access.
+
+## Ambientes
+
+Cada perfil tem recursos, credenciais e cota independentes.
+
+| Perfil   | Wrangler           | Worker                          | D1                 | Cota |
+| -------- | ------------------ | ------------------------------- | ------------------ | ---- |
+| Local    | top-level          | `fmail-email-sender`            | `fmail` (local)    | 300  |
+| Staging  | `--env staging`    | `fmail-email-sender-staging`    | `fmail-staging`    | 20   |
+| Produção | `--env production` | `fmail-email-sender-production` | `fmail-production` | 300  |
+
+O staging é restrito ao destinatário de teste `qa@example.net` por `ALLOWED_RECIPIENTS` e pelo binding `send_email`. A receita completa está em [`docs/deployment.md`](docs/deployment.md).
 
 ## Contrato de envio
 
 Os campos abaixo são compartilhados entre RPC e HTTP. O contrato completo está em [`docs/api-contract.md`](docs/api-contract.md).
 
-| Campo | Obrigatório | Descrição |
-| --- | --- | --- |
-| `idempotencyKey` | Sim | Chave opaca para evitar envio duplicado. |
-| `from` | Sim | Remetente permitido e verificado. |
-| `fromDisplayName` | Não | Nome exibido no e-mail. |
-| `to` | Sim | Um destinatário no escopo inicial. |
-| `subject` | Sim | Assunto do e-mail. |
-| `content` | Sim | Corpo em texto simples ou HTML. |
-| `contentType` | Sim | `text/plain` ou `text/html`. |
-| `attachment` | Não | Um anexo binário limitado. |
+| Campo             | Obrigatório | Descrição                                |
+| ----------------- | ----------- | ---------------------------------------- |
+| `idempotencyKey`  | Sim         | Chave opaca para evitar envio duplicado. |
+| `from`            | Sim         | Remetente permitido e verificado.        |
+| `fromDisplayName` | Não         | Nome exibido no e-mail.                  |
+| `to`              | Sim         | Um destinatário no escopo inicial.       |
+| `subject`         | Sim         | Assunto do e-mail.                       |
+| `content`         | Sim         | Corpo em texto simples ou HTML.          |
+| `contentType`     | Sim         | `text/plain` ou `text/html`.             |
+| `attachment`      | Não         | Um anexo binário limitado.               |
 
-O limite máximo de mensagem decodificada, incluindo anexo, é **20 MB**. Cada anexo também deve respeitar esse limite.
+O limite máximo de mensagem decodificada, incluindo anexo, é **20 MB** (`20_000_000` bytes). O AWS SES tem limite próprio de 10 MB; mensagens acima disso podem ser recusadas pelo SES e seguir para a Cloudflare, se ela estiver habilitada.
 
 ## Validações antes do envio
 
 - Sintaxe de remetente e destinatário com biblioteca compatível com Workers.
 - Normalização de domínio em minúsculas.
 - Consulta MX do domínio de destino.
-- Consulta de listas de supressão conhecidas dos provedores, quando disponíveis.
-- Bloqueio de cabeçalhos com CR/LF, nomes de arquivo inseguros e tipos MIME não suportados.
+- Consulta de listas de supressão conhecidas dos provedores.
+- Bloqueio de cabeçalhos com CR/LF, nomes de arquivo inseguros e tipos MIME perigosos.
 - Limite de tamanho total e por anexo.
 - Remetente restrito às identidades configuradas.
 
-Falhas de consulta de supressão resultam em status `ERROR` e não devem prosseguir para envio. Não há processamento de bounce pós-envio nesta versão.
+Falhas de consulta de supressão resultam em status `ERROR` e não prosseguem para envio. Não há processamento de bounce pós-envio nesta versão.
 
 ## Provedores, cadeia e cotas
 
 - Ordem padrão: `aws,cloudflare`.
 - Produção inicial: AWS habilitado; Cloudflare desabilitado.
 - Divisão de cota padrão: AWS `2/3` e Cloudflare `1/3`, expressa como pesos `2` e `1`.
-- A cota global é de 300 envios **bem-sucedidos** por mês.
+- A cota é por ambiente: 300 envios **bem-sucedidos** por mês em produção e 20 em staging.
 - Apenas envios bem-sucedidos consomem cota.
 - Falhas definitivas liberam a reserva.
 - Resultados ambíguos permanecem como `UNKNOWN` e mantêm uma reserva temporária até reconciliação; não contam como sucesso.
-- Um timeout nunca deve acionar o próximo provedor automaticamente.
+- Um timeout nunca aciona o próximo provedor automaticamente.
 - Reutilizar a mesma `idempotencyKey` retorna o resultado existente e nunca reenvia.
-- Reutilizar a chave com conteúdo diferente é rejeitado.
+- Reutilizar a chave com conteúdo diferente é rejeitado com `IDEMPOTENCY_CONFLICT`.
 
 ## Dados e retenção
 
@@ -90,15 +102,15 @@ O D1 armazena apenas metadados operacionais:
 - provedor, status, código de erro limitado e timestamps;
 - período e estado da reserva de cota.
 
-Não são armazenados corpo, assunto, anexos, endereços em texto claro, credenciais ou respostas brutas dos provedores. Os registros são removidos após **seis meses** por rotina de retenção.
+Não são armazenados corpo, assunto, anexos, endereços em texto claro, credenciais ou respostas brutas dos provedores. Os registros são removidos após **seis meses** pela rotina de retenção executada pelo Cron Trigger.
 
 ## Segurança
 
-- Credenciais AWS e a chave HMAC são secrets do Worker, nunca variáveis públicas, código, D1 ou logs.
-- O HTTP exige Cloudflare Access e validação do JWT.
-- O RPC depende de Service Binding e de uma allowlist explícita de chamadores.
-- Logs devem conter somente ID opaco, origem, provedor, status, duração e código de erro limitado.
-- Dados de teste devem ser sintéticos.
+- Credenciais AWS, chave HMAC e token da API Cloudflare são secrets do Worker, nunca variáveis públicas, código, D1 ou logs.
+- O HTTP exige Cloudflare Access e validação de issuer, audience, assinatura e expiração do JWT.
+- O RPC depende de Service Binding e da restrição de bindings no ambiente Cloudflare.
+- Logs contêm somente ID opaco, origem, provedor, status e código de erro limitado.
+- Dados de teste são sintéticos.
 
 Aspectos de base legal, transferência internacional, retenção de provedores, backups e direitos dos titulares ainda precisam de revisão de privacidade antes de produção.
 
@@ -106,6 +118,7 @@ Aspectos de base legal, transferência internacional, retenção de provedores, 
 
 ```text
 .
+├── mise.toml
 ├── .env.example
 ├── README.md
 ├── README.en.md
@@ -115,67 +128,97 @@ Aspectos de base legal, transferência internacional, retenção de provedores, 
 ├── eslint.config.mjs
 ├── .prettierrc.json
 ├── wrangler.jsonc
-├── docs/
-│   ├── project-plan.md
-│   ├── architecture.md
-│   ├── api-contract.md
-│   ├── schema-plan.md
-│   ├── data-and-privacy.md
-│   ├── operations.md
-│   └── adr/0001-provider-chain.md
-└── openapi.yaml
+├── migrations/0001_initial.sql
+├── openapi.yaml
+├── src/
+│   ├── index.ts
+│   ├── config.ts
+│   ├── env.ts
+│   ├── app/
+│   ├── domain/
+│   ├── http/
+│   ├── mx/
+│   ├── providers/
+│   ├── storage/
+│   └── types/
+├── test/
+└── docs/
 ```
 
 ## Desenvolvimento local
 
-Pré-requisitos previstos:
+Pré-requisitos:
 
-- Node.js 22 ou superior.
-- Wrangler.
+- mise.
+- Node.js 22.23.5 (instalado pelo mise).
+- Wrangler (instalado pelas dependências fixadas).
 - Uma conta Cloudflare com D1 e Email Service, quando aplicável.
 - Credenciais AWS SES com permissões mínimas, somente para testes em ambiente controlado.
 
-As dependências ainda não foram fixadas. Após a fatia de implementação, os comandos previstos são:
+Comandos:
 
 ```sh
-npm install
-npm run typecheck
-npm test
-npm run lint
-npm run format
-npm run dev
+mise trust
+mise install
+mise run install
+mise run db-migrate-local
+mise run check
+mise run dev
 ```
 
-Os testes devem executar offline, com D1 local, provedores falsos e resolvedor MX falso. Nenhum teste padrão deve chamar AWS, Cloudflare ou DNS externo.
+- `mise run install` executa `npm ci` com o lockfile.
+- `mise run db-migrate-local` aplica a migração no D1 local.
+- `mise run check` executa typecheck, lint, verificação de formatação e testes.
+- `mise run dev` inicia o Worker local.
+- Para variáveis locais, crie `.dev.vars` a partir de [`.env.example`](.env.example). `.dev.vars` é ignorado pelo Git.
+
+Os testes executam offline, com D1 local, provedores falsos e resolvedor MX falso. Nenhum teste padrão chama AWS, Cloudflare ou DNS externo. O job `verify` do GitLab CI executa `npm ci` e `npm run check`.
 
 ## Configuração
 
-As variáveis de ambiente estão documentadas em [`.env.example`](.env.example). Os valores de produção devem ser configurados no ambiente Cloudflare, e os segredos com `wrangler secret put`.
+As variáveis de ambiente estão documentadas em [`.env.example`](.env.example). Os valores de cada ambiente devem ser configurados no Cloudflare, e os segredos com `wrangler secret put --env <staging|production>`.
 
-| Variável | Finalidade |
-| --- | --- |
-| `EMAIL_PROVIDER_ORDER` | Ordem da cadeia de provedores. |
-| `AWS_SES_ENABLED` | Habilita AWS SES. |
-| `CLOUDFLARE_EMAIL_ENABLED` | Habilita Cloudflare Email Service. |
-| `AWS_QUOTA_WEIGHT` | Peso da cota da AWS. |
-| `CLOUDFLARE_QUOTA_WEIGHT` | Peso da cota da Cloudflare. |
-| `MONTHLY_EMAIL_LIMIT` | Limite global mensal de envios bem-sucedidos. |
-| `MONTHLY_EMAIL_WARN_THRESHOLD` | Limiar de alerta de cota. |
-| `MAX_MESSAGE_BYTES` | Limite de mensagem decodificada. |
-| `RETENTION_MONTHS` | Retenção dos metadados no D1. |
-| `AWS_SES_REGION` | Região AWS SES configurável por ambiente. |
-| `ALLOWED_SENDERS` | Remetentes permitidos. |
-| `HTTP_API_ENABLED` | Habilita a interface HTTP opcional. |
+| Variável                       | Finalidade                                             |
+| ------------------------------ | ------------------------------------------------------ |
+| `EMAIL_PROVIDER_ORDER`         | Ordem da cadeia de provedores.                         |
+| `AWS_SES_ENABLED`              | Habilita AWS SES.                                      |
+| `CLOUDFLARE_EMAIL_ENABLED`     | Habilita Cloudflare Email Service.                     |
+| `AWS_QUOTA_WEIGHT`             | Peso da cota da AWS.                                   |
+| `CLOUDFLARE_QUOTA_WEIGHT`      | Peso da cota da Cloudflare.                            |
+| `MONTHLY_EMAIL_LIMIT`          | Limite global mensal de envios bem-sucedidos.          |
+| `MONTHLY_EMAIL_WARN_THRESHOLD` | Limiar de alerta de cota.                              |
+| `MAX_MESSAGE_BYTES`            | Limite de mensagem decodificada.                       |
+| `RETENTION_MONTHS`             | Retenção dos metadados no D1.                          |
+| `AWS_SES_REGION`               | Região AWS SES configurável por ambiente.              |
+| `AWS_SES_CONFIGURATION_SET`    | Configuration Set do SES, opcional e por ambiente.     |
+| `ALLOWED_SENDERS`              | Remetentes permitidos.                                 |
+| `ALLOWED_RECIPIENTS`           | Allowlist opcional de destinatários, usada no staging. |
+| `HTTP_API_ENABLED`             | Habilita a interface HTTP opcional.                    |
+| `CLOUDFLARE_ACCOUNT_ID`        | Conta usada na consulta de supressões da Cloudflare.   |
 
-Segredos previstos: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `ADDRESS_HASH_KEY`, `CLOUDFLARE_ACCESS_AUDIENCE` e `CLOUDFLARE_ACCESS_ISSUER`.
+Segredos/configuração sensível: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` (opcional), `ADDRESS_HASH_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCESS_AUDIENCE` e `CLOUDFLARE_ACCESS_ISSUER`.
+
+## Deploy
+
+1. Crie os bancos D1 e as identidades de envio separados; consulte a [receita de deploy](docs/deployment.md).
+2. Substitua os IDs de D1, remetentes e demais valores em `wrangler.jsonc`.
+3. Configure os segredos de cada ambiente com `wrangler secret put --env <staging|production>`.
+4. Aplique as migrações: `mise run db-migrate-staging` e `mise run db-migrate-production`.
+5. Valide o build: `mise run dry-run-staging` e `mise run dry-run-production`.
+6. Publique primeiro em staging: `mise run deploy-staging`.
+7. Verifique o envio controlado e só então publique produção: `mise run deploy-production`.
+8. Verifique Access, D1, cota, provedores e `UNKNOWN`.
 
 ## Versionamento
 
-O projeto adotará GitLab como fonte de verdade e GitHub como espelho. A inicialização local e a configuração de remotes dependem da confirmação das URLs dos repositórios e de aprovação separada pela skill Git. Nenhum commit, push ou criação de repositório remoto foi executado.
+O projeto usa GitLab como fonte de verdade e GitHub como espelho, com `origin` configurado para push nos dois destinos. A implementação atual deve ser revisada e integrada conforme o fluxo GitLab Flow; não há deploy automático.
 
 ## Documentação
 
 - [Plano do projeto](docs/project-plan.md)
+- [Receita de deploy e setup](docs/deployment.md)
+- [Guia manual de recursos cloud](docs/manual-cloud-setup.md)
+- [Diagramas](docs/diagrams/README.md)
 - [Arquitetura](docs/architecture.md)
 - [Contrato da API](docs/api-contract.md)
 - [Plano de esquema D1](docs/schema-plan.md)
@@ -186,9 +229,12 @@ O projeto adotará GitLab como fonte de verdade e GitHub como espelho. A inicial
 
 ## Limitações atuais
 
-- Não há código de aplicação.
-- Não há migrações D1.
-- Não há testes de comportamento.
-- Não há CI/CD ou infraestrutura como código.
-- Não há remotes Git configurados.
-- Nenhum recurso Cloudflare ou AWS foi criado ou alterado.
+- Não há deploy de produção.
+- Não há ingestão de bounce pós-envio; a validação é somente pré-envio.
+- Não há verificação de malware em anexos.
+- Mensagens entre 10 MB e 20 MB podem não ser aceitas pelo AWS SES.
+- O SES sandbox limita destinatários e volume; produção exige verificação de identidade e acesso de produção.
+- O Cloudflare Email Service exige domínio de envio configurado e pode limitar destinatários conforme o plano.
+- `UNKNOWN` exige reconciliação manual e nunca é reenviado automaticamente.
+- O HTTP permanece desabilitado por padrão.
+- Backup, retenção do provedor e revisão de privacidade ainda precisam ser concluídos.

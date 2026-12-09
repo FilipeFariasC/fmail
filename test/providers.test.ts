@@ -56,6 +56,26 @@ describe("AwsSesProvider", () => {
       code: "PROVIDER_REJECTED",
     });
   });
+
+  it("maps a 2xx response without a message ID to an ambiguous result", async () => {
+    const provider = new AwsSesProvider(
+      new FakeAwsApi(new AwsSesApiError(200, "MissingMessageId")),
+    );
+
+    await expect(provider.send(normalizedInput())).resolves.toEqual({
+      kind: "ambiguous",
+      code: "PROVIDER_UNAVAILABLE",
+    });
+  });
+
+  it("maps an unparseable provider response to an ambiguous result", async () => {
+    const provider = new AwsSesProvider(new FakeAwsApi(new SyntaxError("unsafe body")));
+
+    await expect(provider.send(normalizedInput())).resolves.toEqual({
+      kind: "ambiguous",
+      code: "PROVIDER_UNAVAILABLE",
+    });
+  });
 });
 
 describe("CloudflareEmailProvider", () => {

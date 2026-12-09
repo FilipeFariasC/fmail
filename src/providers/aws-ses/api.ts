@@ -96,6 +96,11 @@ export class AwsSesHttpApi implements AwsSesApi {
 
     if (!response.ok && !allowedStatuses.includes(response.status)) {
       const providerCode = await readProviderCode(response);
+      console.warn("fmail_aws_ses_error", {
+        status: response.status,
+        providerCode,
+        providerRequestId: response.headers.get("x-amzn-requestid") ?? null,
+      });
       throw new AwsSesApiError(response.status, providerCode);
     }
 

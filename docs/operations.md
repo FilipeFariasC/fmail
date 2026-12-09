@@ -102,6 +102,16 @@ AWS receives the full environment allocation: 300 in production and 20 in stagin
 
 Set its enable flag to `false` and redeploy. In-flight `UNKNOWN` records remain held until reconciled. Disabling a provider is the first mitigation for provider-specific incidents.
 
+## Provider troubleshooting
+
+### False `UNKNOWN` or HTTP 503 from AWS SES
+
+- Symptom: a send returns `503` with `PROVIDER_UNAVAILABLE`, and D1 shows `UNKNOWN` with `HELD` capacity, even though SES accepted the message.
+- Root cause (fixed 2026-12-09): the SES adapter read the response body to log it before parsing the `MessageId`. The second read threw `Body has already been used`, and the provider mapped the non-typed failure to an ambiguous result.
+- Fix: the adapter no longer reads response bodies for logging. Diagnostics log only the HTTP status, the bounded SES error code, and the `x-amzn-requestid` header. A 2xx response without a usable message ID is treated as ambiguous rather than a definite rejection, so it cannot trigger fallback delivery.
+- Regression coverage: `test/aws-api.test.ts` covers success parsing, provider error codes, missing message IDs, and log redaction; `test/providers.test.ts` covers rejection versus ambiguity mapping.
+- Existing affected rows are not rewritten. Reconcile them with [Reconciliation of `UNKNOWN`](#reconciliation-of-unknown).
+
 ## Quota operations
 
 ### Allocation

@@ -175,7 +175,8 @@ export class EmailService {
   ): Promise<StageOutcome<FingerprintedSendContext>> {
     for (const provider of this.deps.providers) {
       try {
-        if (await provider.checkSuppression(context.email.to)) {
+        const isSuppressed = await provider.checkSuppression(context.email.to);
+        if (isSuppressed) {
           return terminal(
             await this.recordError(
               context.fingerprint,

@@ -35,7 +35,11 @@ function mapAwsError(error: unknown): ProviderResult {
     return { kind: "ambiguous", code: "PROVIDER_UNAVAILABLE" };
   }
 
-  if (error.status === 0 || error.status >= 500) {
+  // A 2xx without a usable MessageId means SES may have accepted the message;
+  // never treat it as a definite rejection that could trigger fallback delivery.
+  const acceptanceUnknown =
+    error.status === 0 || error.status >= 500 || (error.status >= 200 && error.status < 300);
+  if (acceptanceUnknown) {
     return { kind: "ambiguous", code: "PROVIDER_UNAVAILABLE" };
   }
 

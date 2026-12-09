@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AwsConfig } from "../src/config";
 import { AwsSesApiError, AwsSesHttpApi, type AwsHttpClient } from "../src/providers/aws-ses/api";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const config: AwsConfig = {
   region: "us-east-1",
@@ -73,12 +77,46 @@ describe("AwsSesHttpApi", () => {
     await expect(api.isSuppressed("user@example.net")).resolves.toBe(true);
   });
 
-  it("throws a typed error for a rejected send", async () => {
+  it("throws a typed error with the provider code for a rejected send", async () => {
     const client = new FakeClient(
       async () => new Response(JSON.stringify({ __type: "MessageRejected" }), { status: 400 }),
     );
     const api = new AwsSesHttpApi(config, 1_000, client);
 
+    await expect(api.sendRaw("to@example.net", "cmF3")).rejects.toMatchObject({
+      status: 400,
+      providerCode: "MessageRejected",
+    });
+  });
+
+  it("throws a typed error when a successful response has no message ID", async () => {
+    const client = new FakeClient(async () => new Response(JSON.stringify({}), { status: 200 }));
+    const api = new AwsSesHttpApi(config, 1_000, client);
+
+    await expect(api.sendRaw("to@example.net", "cmF3")).rejects.toMatchObject({
+      status: 200,
+      providerCode: "MissingMessageId",
+    });
+  });
+
+  it("does not log the raw provider response body", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const client = new FakeClient(
+      async () =>
+        new Response(
+          JSON.stringify({
+            __type: "MessageRejected",
+            message: "Rejected synthetic-recipient@example.net",
+          }),
+          { status: 400 },
+        ),
+    );
+    const api = new AwsSesHttpApi(config, 1_000, client);
+
     await expect(api.sendRaw("to@example.net", "cmF3")).rejects.toBeInstanceOf(AwsSesApiError);
+
+    const logged = JSON.stringify(warn.mock.calls);
+    expect(logged).not.toContain("synthetic-recipient");
+    expect(logged).not.toContain("Rejected synthetic");
   });
 });

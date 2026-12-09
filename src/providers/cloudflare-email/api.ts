@@ -17,12 +17,15 @@ interface SuppressionResponse {
   result?: unknown[];
 }
 
+// Invoked as a free function; see the same note in src/mx/doh.ts.
+const globalFetch: typeof fetch = (input, init) => fetch(input, init);
+
 export class CloudflareSuppressionHttpApi implements CloudflareSuppressionApi {
   constructor(
     private readonly accountId: string,
     private readonly apiToken: string,
     private readonly timeoutMs = 10_000,
-    private readonly fetcher: typeof fetch = fetch,
+    private readonly fetcher: typeof fetch = globalFetch,
   ) {}
 
   async isSuppressed(address: string): Promise<boolean> {

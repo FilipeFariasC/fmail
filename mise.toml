@@ -12,6 +12,10 @@ run = "npm ci"
 description = "Run the Worker locally"
 run = "npm run dev"
 
+[tasks.dev-staging]
+description = "Run the staging Worker locally with local D1 and no Access auth"
+run = "npm run dev:staging"
+
 [tasks.test]
 description = "Run the offline test suite"
 run = "npm test"
@@ -39,6 +43,10 @@ run = "./scripts/render-diagrams.sh"
 [tasks.db-migrate-local]
 description = "Apply D1 migrations locally"
 run = "npm run db:migrate:local"
+
+[tasks.db-migrate-staging-local]
+description = "Apply D1 migrations to the local staging database"
+run = "npm run db:migrate:staging:local"
 
 [tasks.db-migrate-staging]
 description = "Apply D1 migrations to the staging database"

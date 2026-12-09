@@ -13,11 +13,14 @@ flowchart TD
     A[Authorized RPC caller] -->|Service Binding| C[FMail Worker]
     B[HTTP client] -->|Cloudflare Access JWT| C
     C --> D[Normalize request]
-    D --> E[Pre-send validation]
-    E -->|invalid| R[ERROR response]
+    D -->|invalid| R[ERROR response]
+    D --> E[Allowlist checks]
+    E -->|not allowed| R
     E --> F[Idempotency lookup]
-    F -->|existing final result| G[Return existing result]
-    F -->|new request| H[Atomic D1 quota reservation]
+    F -->|existing result| G[Return existing result]
+    F -->|new request| P[MX and suppression validation]
+    P -->|invalid| R
+    P --> H[Atomic D1 quota reservation]
     H -->|quota unavailable| Q[QUOTA_EXHAUSTED]
     H --> I[AWS SES adapter]
     I -->|definite failure| J[Cloudflare Email adapter]
@@ -35,7 +38,8 @@ flowchart TD
 
 - `src/index.ts`: WorkerEntrypoint RPC, HTTP dispatch, and scheduled retention.
 - `src/config.ts`: environment parsing, provider activation, and weighted quota allocation.
-- `src/app/email-service.ts`: validation orchestration, idempotency, chain, and outcome recording.
+- `src/app/email-service.ts`: send orchestration, delivery chain, and outcome recording.
+- `src/app/pre-send-pipeline.ts`: static pre-send stage chain shared by RPC and HTTP.
 - `src/app/container.ts`: dependency composition.
 - `src/domain/`: types, validation, HMAC/request hashing, quota, time, and errors.
 - `src/http/`: Cloudflare Access verification, multipart parsing, and HTTP response mapping.
@@ -48,24 +52,27 @@ flowchart TD
 
 ### Entrypoints
 
-- **RPC:** `WorkerEntrypoint` method used through a Service Binding. The server sets `source.kind = "internal"`.
-- **HTTP:** optional `POST /send` multipart endpoint. It is disabled unless `HTTP_API_ENABLED=true`. When enabled, it requires a valid Cloudflare Access JWT and derives the source identity from the `sub` claim.
+- **RPC:** `WorkerEntrypoint` method used through a Service Binding. The server sets `source.kind = "internal"`. The interface is defined in [`rpc-contract.md`](rpc-contract.md).
+- **HTTP:** optional `POST /send` multipart endpoint. It is disabled unless `HTTP_API_ENABLED=true`; cloud staging enables it, production keeps it disabled. When enabled, it requires a valid Cloudflare Access JWT and derives the source identity from the `sub` claim. Local `mise run dev-staging` uses an explicit `ENVIRONMENT=local` bypass; configuration rejects the bypass in deployed profiles.
 
 Entrypoints only parse and authenticate transport input. They do not contain provider policy or validation rules.
 
 ### Application service
 
-Owns one send use case:
+Owns one send use case. The pre-send stages are composed once in a static pipeline; delivery starts only after a prepared context leaves it:
 
-1. Normalize the request.
-2. Validate sender, recipient, subject, content, content type, and attachment.
-3. Compute the canonical request hash.
-4. Check idempotency.
-5. Select the active provider chain and broker allocation.
-6. Reserve quota atomically.
-7. Invoke providers in order.
-8. Persist attempts and the terminal outcome.
-9. Return the shared result contract.
+1. Normalize and validate the request.
+2. Compute the HMAC fingerprint and canonical request hash.
+3. Enforce the sender and recipient allowlists.
+4. Check idempotency before DNS or suppression work.
+5. Validate the recipient MX record and provider suppression lists.
+6. Select the active provider chain and broker allocation.
+7. Reserve quota atomically.
+8. Invoke providers in order.
+9. Persist attempts and the terminal outcome.
+10. Return the shared result contract.
+
+Delivery, quota reservation, and provider fallback stay outside the pipeline because they branch on provider state rather than continue a linear validation chain.
 
 ### Provider port
 
@@ -206,7 +213,7 @@ Validation is performed before the first provider call:
 - total decoded size and per-attachment size;
 - recipient count and field limits.
 
-No post-send bounce ingestion is in scope. A suppression lookup failure is terminal `ERROR` and blocks sending.
+No post-send bounce ingestion is in scope. MX and suppression checks run after the idempotency lookup, so a duplicate never triggers new DNS or suppression calls. A suppression lookup failure is terminal `ERROR` and blocks sending. The DoH adapter calls the Worker's global `fetch` as a free function (never as a method of another object) and keeps constructor injection for tests; transport, HTTP, and DNS-status failures become terminal `MX_LOOKUP_FAILED` without a provider call.
 
 ## Storage
 
@@ -224,15 +231,15 @@ It does not store the message body, subject, attachment, plaintext address, raw 
 
 ## Security boundaries
 
-| Boundary                   | Control                                                                     |
-| -------------------------- | --------------------------------------------------------------------------- |
-| RPC caller to Worker       | Service Binding, explicit caller allowlist, no public route                 |
-| HTTP client to Worker      | Cloudflare Access JWT validation, disabled by default, platform rate limits |
-| Worker to AWS              | HTTPS, SigV4, least-privilege IAM, region from environment                  |
-| Worker to Cloudflare Email | Restricted `send_email` binding, verified sender domain                     |
-| Worker to D1               | Bound parameter queries, no payload storage                                 |
-| Logs                       | Opaque IDs and bounded codes only; no PII or secrets                        |
-| Secrets                    | Worker secrets, rotation, no config/source/log exposure                     |
+| Boundary                   | Control                                                                                               |
+| -------------------------- | ----------------------------------------------------------------------------------------------------- |
+| RPC caller to Worker       | Service Binding, explicit caller allowlist, no public route                                           |
+| HTTP client to Worker      | Cloudflare Access JWT validation (except local dev bypass), disabled by default, platform rate limits |
+| Worker to AWS              | HTTPS, SigV4, least-privilege IAM, region from environment                                            |
+| Worker to Cloudflare Email | Restricted `send_email` binding, verified sender domain                                               |
+| Worker to D1               | Bound parameter queries, no payload storage                                                           |
+| Logs                       | Opaque IDs and bounded codes only; no PII or secrets                                                  |
+| Secrets                    | Worker secrets, rotation, no config/source/log exposure                                               |
 
 ## Environments
 
@@ -270,6 +277,7 @@ Logs must not contain addresses, subjects, content, attachments, tokens, or raw 
 
 - [`project-plan.md`](project-plan.md)
 - [`api-contract.md`](api-contract.md)
+- [`rpc-contract.md`](rpc-contract.md)
 - [`schema-plan.md`](schema-plan.md)
 - [`data-and-privacy.md`](data-and-privacy.md)
 - [`deployment.md`](deployment.md)

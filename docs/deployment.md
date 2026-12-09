@@ -8,11 +8,11 @@ Each profile must have its own Worker environment, D1 database, sender identity,
 
 ## Environment matrix
 
-| Profile    | Wrangler target    | Worker                          | D1                 | Send binding                                | Providers                                | Quota |
-| ---------- | ------------------ | ------------------------------- | ------------------ | ------------------------------------------- | ---------------------------------------- | ----- |
-| Local      | top-level config   | `fmail-email-sender`            | `fmail` (local)    | local `EMAIL`                               | local/fake                               | 300   |
-| Staging    | `--env staging`    | `fmail-email-sender-staging`    | `fmail-staging`    | `EMAIL` restricted to `qa@example.net`      | AWS first; Cloudflare disabled initially | 20    |
-| Production | `--env production` | `fmail-email-sender-production` | `fmail-production` | `EMAIL` restricted to the production sender | AWS first; Cloudflare disabled initially | 300   |
+| Profile    | Wrangler target    | Worker                          | D1                 | Send binding                                | Providers                                | Quota | HTTP                             |
+| ---------- | ------------------ | ------------------------------- | ------------------ | ------------------------------------------- | ---------------------------------------- | ----- | -------------------------------- |
+| Local      | top-level config   | `fmail-email-sender`            | `fmail` (local)    | local `EMAIL`                               | local/fake                               | 300   | disabled                         |
+| Staging    | `--env staging`    | `fmail-email-sender-staging`    | `fmail-staging`    | `EMAIL` restricted to `qa@example.net`      | AWS first; Cloudflare disabled initially | 20    | cloud: Access JWT; local: bypass |
+| Production | `--env production` | `fmail-email-sender-production` | `fmail-production` | `EMAIL` restricted to the production sender | AWS first; Cloudflare disabled initially | 300   | disabled                         |
 
 Placeholders in `wrangler.jsonc` must be replaced with your resource IDs and verified addresses. `send_email` bindings are not inherited by Wrangler environments, so each profile declares its own. The defaults expect SES configuration sets `fmail-staging` and `fmail-production`; local configuration is optional.
 
@@ -34,7 +34,8 @@ Placeholders in `wrangler.jsonc` must be replaced with your resource IDs and ver
 - An AWS account with SES access in the selected region.
 - Verified sending domains for each provider.
 - Cloudflare API token with **Email Sending Read** for suppression lookups.
-- Optional Cloudflare Access application for the HTTP interface.
+- Cloudflare Access application for the staging HTTP interface.
+- `cloudflared` for testing the deployed Access path locally.
 - The repository checked out with `main` as the base.
 
 ## 1. Create Cloudflare D1 databases
@@ -82,13 +83,14 @@ Production restricts the sender instead, while the application validates the rec
 
 ## 3. Configure Cloudflare Access
 
-Enable HTTP only after creating a separate Access application for the environment. Set:
+Staging sets `HTTP_API_ENABLED=true`; production keeps it `false` until explicitly approved. Create a dedicated Access application for staging and record:
 
-- `HTTP_API_ENABLED=true`
-- `CLOUDFLARE_ACCESS_ISSUER`
-- `CLOUDFLARE_ACCESS_AUDIENCE`
+- `CLOUDFLARE_ACCESS_ISSUER` — the team domain, for example `https://your-team.cloudflareaccess.com`.
+- `CLOUDFLARE_ACCESS_AUDIENCE` — the application AUD tag.
 
-The Worker validates the `Cf-Access-Jwt-Assertion` JWT, including issuer, audience, signature, and expiry. Keep `HTTP_API_ENABLED=false` until those values are configured.
+Set both as staging secrets before deploying. The Worker validates the `Cf-Access-Jwt-Assertion` JWT, including issuer, audience, signature, and expiry. If either secret is missing, HTTP requests fail closed with `CONFIGURATION_ERROR`; there is no unauthenticated fallback.
+
+The Access application can protect a staging hostname that is proxied through Cloudflare and protected by Access even if its origin is not the Worker. That is enough to issue a JWT for testing the deployed auth path; local development uses an explicit bypass instead. See [Local HTTP against staging](#local-http-against-staging).
 
 ## 4. Configure AWS SES
 
@@ -160,7 +162,7 @@ wrangler secret put --env production CLOUDFLARE_ACCESS_AUDIENCE
 wrangler secret put --env production CLOUDFLARE_ACCESS_ISSUER
 ```
 
-`ADDRESS_HASH_KEY` must be at least 32 characters. Rotating it breaks lookups of existing address HMACs, so treat it as long-lived and environment-specific.
+`ADDRESS_HASH_KEY` must be at least 32 characters. Rotating it breaks lookups of existing address HMACs, so treat it as long-lived and environment-specific. Staging requires `CLOUDFLARE_ACCESS_ISSUER` and `CLOUDFLARE_ACCESS_AUDIENCE` because `HTTP_API_ENABLED=true`.
 
 ## 6. Local development
 
@@ -176,6 +178,43 @@ mise run dev
 ```
 
 Local tests use fake providers and a fake MX resolver. No default test calls AWS, Cloudflare, or external DNS.
+
+### Local HTTP against staging
+
+`mise run dev-staging` runs the staging configuration on your machine with local D1 and without Cloudflare Access. It does not call the deployed staging Worker, but it does use the real staging AWS credentials and SES recipient lock.
+
+The `dev:staging` script sets `ENVIRONMENT=local` and `LOCAL_HTTP_AUTH_BYPASS=true`. The Worker rejects that bypass unless `ENVIRONMENT=local`, and the deployed staging profile sets `ENVIRONMENT=staging`, so cloud staging always requires Access. Never pass the local override values to `wrangler deploy`.
+
+Create `.dev.vars.staging` (gitignored) with the staging secrets needed for local sends:
+
+```sh
+AWS_ACCESS_KEY_ID=replace-me
+AWS_SECRET_ACCESS_KEY=replace-me
+ADDRESS_HASH_KEY=replace-me-with-at-least-32-characters
+```
+
+For normal local development, do not set `HTTP_API_ENABLED` or the Access secrets in `.dev.vars.staging`; the staging profile already enables HTTP and local development does not validate Access.
+
+Apply the migration to the local staging database and start the Worker:
+
+```sh
+mise run db-migrate-staging-local
+mise run dev-staging
+```
+
+Send a multipart request without an Access JWT:
+
+```sh
+curl -i -X POST http://127.0.0.1:8787/send \
+  -F "idempotencyKey=$(uuidgen)" \
+  -F "from=staging@example.com" \
+  -F "to=qa@example.net" \
+  -F "subject=FMail staging test" \
+  -F "content=Hello from local staging" \
+  -F "contentType=text/plain"
+```
+
+To exercise the deployed Access path locally, run `wrangler dev --env staging` directly instead of `mise run dev-staging` and provide `CLOUDFLARE_ACCESS_ISSUER` and `CLOUDFLARE_ACCESS_AUDIENCE` in `.dev.vars.staging`. Then obtain a real token with `cloudflared access token --app https://fmail-staging.example.com` and send it in `Cf-Access-Jwt-Assertion`; a missing or invalid token returns `401 ACCESS_UNAUTHORIZED`. Access tokens expire; rerun `cloudflared access token` when needed.
 
 ## 7. Apply migrations
 
@@ -202,8 +241,10 @@ Check that the dry-run output shows:
 
 - `env.DB` as `fmail-staging`;
 - the staged `EMAIL` destination restriction;
+- `ENVIRONMENT=staging`;
 - `AWS_SES_ENABLED=true`;
 - `CLOUDFLARE_EMAIL_ENABLED=false`;
+- `HTTP_API_ENABLED=true`;
 - `MONTHLY_EMAIL_LIMIT=20`;
 - the intended `AWS_SES_REGION`;
 - `AWS_SES_CONFIGURATION_SET=fmail-staging`.
@@ -215,7 +256,7 @@ mise run dry-run-production
 mise run deploy-production
 ```
 
-Production must show `env.DB` as `fmail-production`, `MONTHLY_EMAIL_LIMIT=300`, `AWS_SES_CONFIGURATION_SET=fmail-production`, and the production sender restriction. Do not deploy production before staging verification.
+Production must show `env.DB` as `fmail-production`, `ENVIRONMENT=production`, `MONTHLY_EMAIL_LIMIT=300`, `AWS_SES_CONFIGURATION_SET=fmail-production`, `HTTP_API_ENABLED=false`, and the production sender restriction. Do not deploy production before staging verification.
 
 ## 9. Verification checklist
 
@@ -227,7 +268,8 @@ Production must show `env.DB` as `fmail-production`, `MONTHLY_EMAIL_LIMIT=300`, 
 - Staging quota is 20; production quota is 300.
 - D1 records store broker, source, status, HMAC addresses, and domains, but no body, subject, or attachment.
 - Retention is six months and the Cron Trigger is present.
-- HTTP returns 404 while disabled; when enabled, missing Access authentication returns 401.
+- Cloud staging HTTP returns `401 ACCESS_UNAUTHORIZED` without a valid Access JWT and accepts a valid JWT; production HTTP returns `404` while disabled.
+- Local `mise run dev-staging` accepts HTTP without Access and never uses the local bypass in a deployed profile.
 - Logs contain no addresses, content, tokens, or raw provider responses.
 
 ## 10. Rollback

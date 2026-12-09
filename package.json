@@ -8,7 +8,8 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --var ENVIRONMENT:local",
+    "dev:staging": "wrangler dev --env staging --var ENVIRONMENT:local --var LOCAL_HTTP_AUTH_BYPASS:true",
     "deploy:staging": "wrangler deploy --env staging",
     "deploy:production": "wrangler deploy --env production",
     "deploy:dry-run:staging": "wrangler deploy --dry-run --env staging",
@@ -21,6 +22,7 @@
     "format:write": "prettier --write .",
     "check": "npm run typecheck && npm run lint && npm run format && npm test",
     "db:migrate:local": "wrangler d1 migrations apply fmail --local",
+    "db:migrate:staging:local": "wrangler d1 migrations apply fmail-staging --local --env staging",
     "db:migrate:staging": "wrangler d1 migrations apply fmail-staging --remote",
     "db:migrate:production": "wrangler d1 migrations apply fmail-production --remote"
   },

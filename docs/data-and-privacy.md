@@ -6,22 +6,22 @@ Implementation follows this inventory: address HMACs, plaintext domains, source 
 
 ## Data inventory
 
-| Data                                    | Source                      | Where it exists                                 | Retained in D1                    |
-| --------------------------------------- | --------------------------- | ----------------------------------------------- | --------------------------------- |
-| Sender address                          | RPC/HTTP request            | Request memory, provider payload, optional logs | HMAC only                         |
-| Recipient address                       | RPC/HTTP request            | Request memory, provider payload, optional logs | HMAC only                         |
-| Sender/recipient domain                 | Derived from address        | Request memory, provider payload                | Plaintext normalized domain       |
-| Display name                            | Request                     | Request memory, provider payload                | No                                |
-| Subject                                 | Request                     | Request memory, provider payload                | No                                |
-| Body content                            | Request                     | Request memory, provider payload                | No                                |
-| Attachment bytes and filename           | Request                     | Request memory, provider payload                | No                                |
-| Idempotency key                         | Request                     | Request memory                                  | HMAC only                         |
-| HTTP user identity                      | Cloudflare Access JWT `sub` | Request memory                                  | HMAC only                         |
-| Provider and status                     | Provider response           | Request memory                                  | Yes                               |
-| Provider message ID                     | Provider response           | Request memory                                  | Yes, when returned                |
-| Bounded provider error code             | Provider response           | Request memory                                  | Yes                               |
-| Request/trace identifiers               | Infrastructure              | Logs/traces                                     | Opaque only                       |
-| IP address, user agent, Access metadata | Cloudflare                  | Cloudflare logs                                 | Not intentionally stored by FMail |
+| Data                                    | Source                                                              | Where it exists                                 | Retained in D1                    |
+| --------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------- | --------------------------------- |
+| Sender address                          | RPC/HTTP request                                                    | Request memory, provider payload, optional logs | HMAC only                         |
+| Recipient address                       | RPC/HTTP request                                                    | Request memory, provider payload, optional logs | HMAC only                         |
+| Sender/recipient domain                 | Derived from address                                                | Request memory, provider payload                | Plaintext normalized domain       |
+| Display name                            | Request                                                             | Request memory, provider payload                | No                                |
+| Subject                                 | Request                                                             | Request memory, provider payload                | No                                |
+| Body content                            | Request                                                             | Request memory, provider payload                | No                                |
+| Attachment bytes and filename           | Request                                                             | Request memory, provider payload                | No                                |
+| Idempotency key                         | Request                                                             | Request memory                                  | HMAC only                         |
+| HTTP user identity                      | Cloudflare Access JWT `sub` (local dev uses a fixed local identity) | Request memory                                  | HMAC only                         |
+| Provider and status                     | Provider response                                                   | Request memory                                  | Yes                               |
+| Provider message ID                     | Provider response                                                   | Request memory                                  | Yes, when returned                |
+| Bounded provider error code             | Provider response                                                   | Request memory                                  | Yes                               |
+| Request/trace identifiers               | Infrastructure                                                      | Logs/traces                                     | Opaque only                       |
+| IP address, user agent, Access metadata | Cloudflare                                                          | Cloudflare logs                                 | Not intentionally stored by FMail |
 
 Data subjects may include senders, recipients, and individuals mentioned in message content or attachments. Message content is arbitrary and may contain special-category, financial, children’s, credential, or other high-risk data.
 

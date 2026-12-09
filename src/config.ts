@@ -24,7 +24,11 @@ export interface AccessConfig {
   audience: string;
 }
 
+export type Environment = "local" | "staging" | "production";
+
 export interface AppConfig {
+  environment: Environment;
+  localHttpAuthBypass: boolean;
   providers: BrokerQuota[];
   providerOrder: Broker[];
   globalLimit: number;
@@ -41,6 +45,12 @@ export interface AppConfig {
 }
 
 export function parseConfig(env: Env): AppConfig {
+  const environment = parseEnvironment(env.ENVIRONMENT);
+  const localHttpAuthBypass = parseBoolean(
+    env.LOCAL_HTTP_AUTH_BYPASS,
+    false,
+    "LOCAL_HTTP_AUTH_BYPASS",
+  );
   const providerOrder = parseProviderOrder(env.EMAIL_PROVIDER_ORDER ?? "aws,cloudflare");
   const awsEnabled = parseBoolean(env.AWS_SES_ENABLED, true, "AWS_SES_ENABLED");
   const cloudflareEnabled = parseBoolean(
@@ -98,7 +108,15 @@ export function parseConfig(env: Env): AppConfig {
   const allowedSenders = parseAllowedSenders(env.ALLOWED_SENDERS);
   const allowedRecipients = parseOptionalAllowedRecipients(env.ALLOWED_RECIPIENTS);
   const httpEnabled = parseBoolean(env.HTTP_API_ENABLED, false, "HTTP_API_ENABLED");
-  const access = httpEnabled ? parseAccessConfig(env) : null;
+
+  if (localHttpAuthBypass && environment !== "local") {
+    throw new ConfigurationError("LOCAL_HTTP_AUTH_BYPASS is only allowed when ENVIRONMENT=local.");
+  }
+  if (localHttpAuthBypass && !httpEnabled) {
+    throw new ConfigurationError("LOCAL_HTTP_AUTH_BYPASS requires HTTP_API_ENABLED=true.");
+  }
+
+  const access = httpEnabled && !localHttpAuthBypass ? parseAccessConfig(env) : null;
   const weights = {
     "aws-ses": parseInteger(env.AWS_QUOTA_WEIGHT, 2, "AWS_QUOTA_WEIGHT", 1),
     "cloudflare-email": parseInteger(env.CLOUDFLARE_QUOTA_WEIGHT, 1, "CLOUDFLARE_QUOTA_WEIGHT", 1),
@@ -113,6 +131,8 @@ export function parseConfig(env: Env): AppConfig {
   const cloudflare = cloudflareEnabled ? parseCloudflareConfig(env) : null;
 
   return {
+    environment,
+    localHttpAuthBypass,
     providers,
     providerOrder,
     globalLimit,
@@ -127,6 +147,20 @@ export function parseConfig(env: Env): AppConfig {
     httpEnabled,
     access,
   };
+}
+
+function parseEnvironment(value: string | undefined): Environment {
+  if (value === undefined || value.trim() === "") {
+    // Missing environment means a deployed profile, so default to the safest value.
+    return "production";
+  }
+
+  const environment = value.trim();
+  if (environment === "local" || environment === "staging" || environment === "production") {
+    return environment;
+  }
+
+  throw new ConfigurationError("ENVIRONMENT must be local, staging, or production.");
 }
 
 function parseProviderOrder(value: string): Broker[] {

@@ -1,0 +1,369 @@
+# FMail RPC contract
+
+## Purpose
+
+The Service Binding RPC interface is the canonical FMail contract. The optional
+HTTP endpoint mirrors the same request and result semantics for external
+callers. This document defines:
+
+- how Cloudflare Workers RPC is specified;
+- the FMail entrypoint and its public method;
+- the request and result types;
+- status, error, idempotency, and quota behavior;
+- the Service Binding setup and caller example;
+- serialization, security, and compatibility rules.
+
+The HTTP contract is documented in [`api-contract.md`](api-contract.md) and
+[`../openapi.yaml`](../openapi.yaml). OpenAPI describes only the HTTP transport;
+it does not describe the RPC interface.
+
+## How Cloudflare specifies Workers RPC
+
+Cloudflare Workers RPC is a JavaScript-native RPC system built on Cap'n Proto
+RPC. Cloudflare does **not** require or publish a `.capnp` schema for a Worker's
+public interface, and Workers RPC does not require Cap'n Proto schema files or
+code generation.
+
+The contract is expressed through ordinary TypeScript:
+
+1. A Worker extends `WorkerEntrypoint` and exposes public methods.
+2. Callers declare a Service Binding to the Worker.
+3. `wrangler types` reads the callee's configuration and generates a typed
+   `Service<...>` binding for the caller.
+4. Arguments and return values use structured-clone-compatible values.
+
+In other words, Cap'n Proto is the wire protocol underneath Workers RPC, not the
+application-level interface definition. FMail therefore maintains no `.capnp`
+file. The TypeScript types in this document and the entrypoint source are the
+interface definition.
+
+References:
+
+- [Workers RPC](https://developers.cloudflare.com/workers/runtime-apis/rpc/)
+- [RPC (WorkerEntrypoint)](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/)
+- [Workers RPC TypeScript](https://developers.cloudflare.com/workers/runtime-apis/rpc/typescript/)
+- [Workers RPC visibility and security model](https://developers.cloudflare.com/workers/runtime-apis/rpc/visibility/)
+
+## Entrypoint
+
+FMail exports one default `WorkerEntrypoint`:
+
+```ts
+import { WorkerEntrypoint } from "cloudflare:workers";
+
+export default class FmailWorker extends WorkerEntrypoint<Env> {
+  async sendEmail(input: unknown): Promise<SendEmailResult>;
+}
+```
+
+The method accepts `unknown` because validation is authoritative inside FMail.
+Callers should construct the typed `SendEmailRequest` described below. The
+server rejects unknown fields, malformed values, and oversized payloads rather
+than trusting the caller's types.
+
+FMail has no named entrypoints. A Service Binding must omit `entrypoint`; do not
+set it to `"default"`.
+
+## Service Binding setup
+
+The caller declares a Service Binding in its own `wrangler.jsonc`:
+
+```jsonc
+{
+  "services": [
+    {
+      "binding": "FMAIL",
+      "service": "fmail-email-sender-production",
+    },
+  ],
+}
+```
+
+Use the service name for the target environment:
+
+| Environment | Service name                    |
+| ----------- | ------------------------------- |
+| Local       | `fmail-email-sender`            |
+| Staging     | `fmail-email-sender-staging`    |
+| Production  | `fmail-email-sender-production` |
+
+The binding name (`FMAIL` above) is chosen by the caller. Each environment must
+bind to its own FMail Worker; never point a non-production caller at the
+production Worker.
+
+### TypeScript types
+
+Generate the caller's binding types from both Wrangler configurations:
+
+```sh
+npx wrangler types \
+  -c ./wrangler.jsonc \
+  -c ../fmail/wrangler.jsonc
+```
+
+The generated environment contains a typed Service binding:
+
+```ts
+interface Env {
+  FMAIL: Service<import("../fmail/src/index").default>;
+}
+```
+
+A complete caller example:
+
+```ts
+// Import the shared type from FMail, or declare it locally in the caller.
+import type { SendEmailRequest } from "../fmail/src/domain/types";
+
+export default {
+  async fetch(_request: Request, env: Env): Promise<Response> {
+    const result = await env.FMAIL.sendEmail({
+      idempotencyKey: crypto.randomUUID(),
+      from: "noreply@example.com",
+      to: "user@example.net",
+      subject: "Hello from FMail",
+      content: "<p>Hello</p>",
+      contentType: "text/html",
+    } satisfies SendEmailRequest);
+
+    return Response.json(result);
+  },
+};
+```
+
+Because the server signature accepts `unknown`, the generated binding type does
+not enforce `SendEmailRequest` at compile time. Type the request in the caller
+using the interface below; runtime validation remains authoritative.
+
+All RPC calls are asynchronous from the caller's perspective. `await` the
+result even though the method performs work synchronously.
+
+## Request
+
+```ts
+type ContentType = "text/plain" | "text/html";
+
+interface EmailAttachment {
+  filename: string;
+  contentType: string;
+  content: Uint8Array | ArrayBuffer;
+}
+
+interface SendEmailRequest {
+  idempotencyKey: string;
+  from: string;
+  fromDisplayName?: string;
+  to: string;
+  subject: string;
+  content: string;
+  contentType: ContentType;
+  attachment?: EmailAttachment;
+}
+```
+
+| Field             | Required | Rules                                                                |
+| ----------------- | -------- | -------------------------------------------------------------------- |
+| `idempotencyKey`  | Yes      | 16–128 printable ASCII characters; opaque to FMail.                  |
+| `from`            | Yes      | Valid address; must match `ALLOWED_SENDERS` and a verified identity. |
+| `fromDisplayName` | No       | 1–128 characters; no CR/LF or control characters.                    |
+| `to`              | Yes      | Exactly one valid address in v1.                                     |
+| `subject`         | Yes      | 1–255 characters; no CR/LF or control characters.                    |
+| `content`         | Yes      | Non-empty plain text or HTML according to `contentType`.             |
+| `contentType`     | Yes      | `text/plain` or `text/html`.                                         |
+| `attachment`      | No       | One binary attachment; filename and MIME type are required.          |
+
+Additional request rules:
+
+- Unknown fields are rejected. Do not send transport metadata, provider names,
+  source kinds, or caller identities; FMail sets those itself.
+- Addresses are normalized to lowercase. The sender and recipient are
+  HMAC-hashed before persistence.
+- Exactly one attachment is accepted. The filename must not contain path
+  separators, traversal sequences, control characters, or unsafe header
+  characters.
+- Blocked attachment extensions and MIME types are rejected, including
+  executables, scripts, HTML, and SVG.
+- The decoded total size of all text fields plus the attachment must not exceed
+  `MAX_MESSAGE_BYTES` (20 MB by default). The attachment alone is also bounded
+  by the same limit.
+- `content` is passed through as untrusted content. FMail does not template,
+  evaluate, or rewrite HTML.
+
+## Result
+
+```ts
+type Broker = "aws-ses" | "cloudflare-email";
+
+type SendStatus = "PENDING" | "SENT" | "FAILED" | "UNKNOWN" | "ERROR";
+
+type FmailErrorCode =
+  | "VALIDATION_ERROR"
+  | "SENDER_NOT_ALLOWED"
+  | "RECIPIENT_NOT_ALLOWED"
+  | "RECIPIENT_SYNTAX"
+  | "MX_LOOKUP_FAILED"
+  | "SUPPRESSION_LOOKUP_ERROR"
+  | "SUPPRESSED_RECIPIENT"
+  | "PAYLOAD_TOO_LARGE"
+  | "UNSUPPORTED_MEDIA_TYPE"
+  | "QUOTA_EXHAUSTED"
+  | "PROVIDER_REJECTED"
+  | "PROVIDER_UNAVAILABLE"
+  | "IDEMPOTENCY_CONFLICT"
+  | "ACCESS_UNAUTHORIZED"
+  | "NOT_FOUND"
+  | "METHOD_NOT_ALLOWED"
+  | "CONFIGURATION_ERROR"
+  | "INTERNAL_ERROR";
+
+interface SendEmailResult {
+  sendId: string | null;
+  status: SendStatus;
+  broker: Broker | null;
+  providerMessageId?: string;
+  errorCode?: FmailErrorCode;
+  requestId: string;
+  duplicate: boolean;
+}
+```
+
+### Status semantics
+
+| Status    | Meaning                                                                                                                                       | Caller action                                                           |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `SENT`    | A provider accepted the message. `broker` and `providerMessageId` are present.                                                                | Treat as delivered to the provider.                                     |
+| `FAILED`  | The provider chain ended without acceptance. `broker` is the last attempted provider and `errorCode` is the last provider error.              | A deliberate retry requires a new idempotency key.                      |
+| `UNKNOWN` | Provider acceptance is unknown, usually after a timeout or transport failure. Capacity remains held. `broker` and `errorCode` are present.    | Do not retry automatically. Reconcile manually with the provider.       |
+| `ERROR`   | FMail rejected the request before or during validation, or hit a configuration/internal failure. `broker` is `null`. `sendId` may be present. | Correct the request or configuration. Retry with a new key if intended. |
+| `PENDING` | The idempotency key matches a request that is still in progress. No second provider call was started.                                         | Retry later with the same key; do not generate a new one.               |
+
+`duplicate` is `true` when the result was loaded from an existing idempotency
+record instead of starting a new send. `requestId` is a per-call correlation ID
+and is safe to log. `sendId` is the opaque D1 record ID; it is `null` when
+validation failed before a record could be created.
+
+### Error codes
+
+| Code                       | Scope     | Meaning                                                  |
+| -------------------------- | --------- | -------------------------------------------------------- |
+| `VALIDATION_ERROR`         | RPC, HTTP | Malformed or missing request fields.                     |
+| `SENDER_NOT_ALLOWED`       | RPC, HTTP | Sender is not in `ALLOWED_SENDERS`.                      |
+| `RECIPIENT_NOT_ALLOWED`    | RPC, HTTP | Recipient is not in the environment allowlist.           |
+| `RECIPIENT_SYNTAX`         | RPC, HTTP | Recipient address is syntactically invalid.              |
+| `MX_LOOKUP_FAILED`         | RPC, HTTP | Recipient domain has no MX record or lookup failed.      |
+| `SUPPRESSION_LOOKUP_ERROR` | RPC, HTTP | Suppression lookup failed; FMail fails closed.           |
+| `SUPPRESSED_RECIPIENT`     | RPC, HTTP | Recipient is on a known provider suppression list.       |
+| `PAYLOAD_TOO_LARGE`        | RPC, HTTP | Decoded message or attachment exceeds the size limit.    |
+| `UNSUPPORTED_MEDIA_TYPE`   | RPC, HTTP | Attachment extension or MIME type is blocked.            |
+| `QUOTA_EXHAUSTED`          | RPC, HTTP | Monthly quota or active broker allocation is exhausted.  |
+| `PROVIDER_REJECTED`        | RPC, HTTP | All active providers definitively rejected the message.  |
+| `PROVIDER_UNAVAILABLE`     | RPC, HTTP | Provider is unavailable or returned an ambiguous result. |
+| `IDEMPOTENCY_CONFLICT`     | RPC, HTTP | Key was reused with a different request hash.            |
+| `ACCESS_UNAUTHORIZED`      | HTTP only | Missing or invalid Cloudflare Access JWT.                |
+| `NOT_FOUND`                | HTTP only | HTTP is disabled or the route does not exist.            |
+| `METHOD_NOT_ALLOWED`       | HTTP only | HTTP method other than `POST`.                           |
+| `CONFIGURATION_ERROR`      | RPC, HTTP | Worker configuration is invalid; no send was attempted.  |
+| `INTERNAL_ERROR`           | RPC, HTTP | Unexpected internal failure.                             |
+
+RPC never returns `ACCESS_UNAUTHORIZED`, `NOT_FOUND`, or `METHOD_NOT_ALLOWED`;
+those belong to the HTTP boundary.
+
+## Error handling
+
+FMail returns expected failures as a `SendEmailResult` with `status: "ERROR"`,
+`status: "FAILED"`, or `status: "UNKNOWN"`. It does not throw for validation,
+provider, quota, or configuration outcomes. This keeps caller logic based on
+`status` and `errorCode` rather than exception parsing.
+
+The method can still reject at the platform level, for example when:
+
+- the Service Binding is missing or points to a non-existent Worker;
+- serialization exceeds the RPC limit;
+- the callee crashes or the call is canceled;
+- the caller's execution context ends before the result is received.
+
+Treat a transport-level rejection as an unknown outcome. Retry with the **same**
+idempotency key and the same payload. FMail will return the existing record if
+the original call reached the database, avoiding a duplicate send.
+
+Never inspect or parse error message text for control flow. Use `status`,
+`errorCode`, and `duplicate`.
+
+## Idempotency and retries
+
+- The key is required for every RPC call.
+- The canonical request hash covers sender, recipient, display name, subject,
+  content, content type, and attachment metadata plus digest.
+- Same key and same hash: returns the existing result with `duplicate: true`; no
+  second provider call is made.
+- Same key and different hash: returns `ERROR` with `IDEMPOTENCY_CONFLICT`.
+- A `PENDING` duplicate returns `PENDING`; retry later with the same key.
+- A duplicate after `UNKNOWN` returns `UNKNOWN`; it must not fall back or resend.
+- A deliberate retry after `FAILED` or `ERROR` requires a new idempotency key.
+- Generate a stable key per logical message, typically `crypto.randomUUID()`.
+  Do not reuse a key across different content.
+
+## Quota behavior
+
+RPC and HTTP share the same per-environment monthly quota.
+
+- Production defaults to 300 successful sends per UTC calendar month; staging
+  defaults to 20.
+- Only `SENT` counts as successful usage.
+- `PENDING` and `UNKNOWN` hold capacity so concurrent calls cannot overshoot.
+- `FAILED` and pre-send `ERROR` release the reservation.
+- Active providers receive weighted allocations; defaults are AWS `2` and
+  Cloudflare `1`. A single active provider receives the full allocation.
+- Exhaustion returns `ERROR` with `QUOTA_EXHAUSTED` and no provider call.
+
+## Serialization and size limits
+
+Workers RPC uses structured clone semantics. The FMail request and result are
+plain objects containing strings, booleans, `null`, arrays, and byte arrays.
+Do not send class instances, functions, or objects with custom prototypes.
+
+- Attachment content must be a `Uint8Array` or `ArrayBuffer`.
+- Cloudflare's maximum serialized RPC message is 32 MiB.
+- FMail's `MAX_MESSAGE_BYTES` limit (20 MB by default) is stricter and applies
+  before any provider call.
+- The 32 MiB limit covers the entire serialized call, not just the attachment.
+  Keep well below it; provider-specific encoded-size checks also apply.
+
+## Security model
+
+- A Service Binding is a capability. Only Workers in the same Cloudflare account
+  that declare a binding can call the entrypoint.
+- RPC callers must be explicitly allowlisted by deployment configuration. A
+  Service Binding alone is not the authorization model.
+- No public route, Access JWT, or HTTP authentication is involved in RPC.
+- FMail sets `source.kind = "internal"` and `source.identityHmac = null`. Callers
+  cannot override the source, broker, or identity through the request body.
+- Input validation, sender and recipient allowlists, MX checks, suppression
+  checks, quota, and idempotency are enforced for RPC exactly as for HTTP.
+- Never put credentials, tokens, or secrets in the request. FMail does not log
+  request bodies, addresses, subjects, attachments, or raw provider responses.
+- Each environment has its own Worker, D1 database, sender identity, secrets,
+  and quota. Do not share bindings across environments.
+
+## Compatibility and versioning
+
+The contract version is `1.0.0`.
+
+- Additive optional fields may be introduced in a backward-compatible way. FMail
+  rejects unknown fields, so a caller must not send a field until the target
+  Worker accepts it.
+- Removing or renaming a field, changing a status meaning, or changing an error
+  code requires a contract version change and coordinated caller migration.
+- The TypeScript types in this document and the entrypoint source are the
+  source of truth. There is no `.capnp` schema to version.
+- Deploy callers and FMail in an order that keeps the binding contract
+  compatible. Use staging before production.
+
+## Related documents
+
+- [`api-contract.md`](api-contract.md): shared request/result rules and the HTTP
+  boundary.
+- [`../openapi.yaml`](../openapi.yaml): machine-readable HTTP contract.
+- [`architecture.md`](architecture.md): request path and component boundaries.
+- [`data-and-privacy.md`](data-and-privacy.md): stored metadata and privacy
+  rules.

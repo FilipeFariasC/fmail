@@ -26,7 +26,7 @@ The service must validate recipients before sending, prevent duplicate delivery 
 11. **Metadata-only storage.** D1 stores opaque IDs, HMAC addresses, plaintext domains, source HMAC, broker, status, bounded error code, quota fields, and timestamps. It stores no message payload.
 12. **Six-month retention.** D1 records expire after six months.
 13. **20 MB limit.** The decoded total message, including the attachment, and each attachment are capped at 20 MB, subject to stricter provider limits.
-14. **HTTP disabled by default.** When enabled, HTTP accepts multipart only and requires a validated Cloudflare Access JWT.
+14. **HTTP disabled by default.** When enabled, HTTP accepts multipart only and requires a validated Cloudflare Access JWT. Local development may use an explicit `ENVIRONMENT=local` auth bypass; deployed profiles reject it.
 15. **Configurable AWS region.** `AWS_SES_REGION` is read from the Cloudflare environment.
 16. **Isolated environments.** Staging and production use separate Worker environments, D1 databases, sender identities, secrets, API tokens, and quota state. Staging is recipient-restricted.
 17. **Per-environment SES configuration sets.** `AWS_SES_CONFIGURATION_SET` is optional and forwarded to SES v2 send requests when configured.

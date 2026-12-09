@@ -10,6 +10,10 @@ export default defineConfig({
       },
       miniflare: {
         bindings: {
+          // Pinned so an untracked local .env cannot change the test profile.
+          ENVIRONMENT: "local",
+          HTTP_API_ENABLED: "false",
+          LOCAL_HTTP_AUTH_BYPASS: "false",
           ADDRESS_HASH_KEY: "test-only-address-hash-key-change-me-123456",
           AWS_ACCESS_KEY_ID: "test-access-key",
           AWS_SECRET_ACCESS_KEY: "test-secret-key",

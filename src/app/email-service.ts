@@ -16,6 +16,7 @@ import { parseSendEmailRequest } from "../domain/validation";
 import type { MxResolver } from "../mx/resolver";
 import type { EmailProvider } from "../providers/types";
 import type { SendRepository } from "../storage/repository";
+import { continueWith, PreSendPipeline, terminal, type StageOutcome } from "./pre-send-pipeline";
 
 export interface EmailServiceDependencies {
   config: AppConfig;
@@ -35,61 +36,167 @@ interface Fingerprint {
   recipientAddressHmac: string;
 }
 
+interface SendContext {
+  readonly input: unknown;
+  readonly source: RequestSource;
+  readonly requestId: string;
+}
+
+interface ParsedSendContext extends SendContext {
+  readonly email: NormalizedEmail;
+}
+
+interface FingerprintedSendContext extends ParsedSendContext {
+  readonly fingerprint: Fingerprint;
+}
+
 export class EmailService {
-  constructor(private readonly deps: EmailServiceDependencies) {}
+  private readonly preSend: PreSendPipeline<SendContext, FingerprintedSendContext>;
+
+  constructor(private readonly deps: EmailServiceDependencies) {
+    this.preSend = PreSendPipeline.start<SendContext>()
+      .then((context) => this.parse(context))
+      .then((context) => this.computeFingerprint(context))
+      .then((context) => this.enforceSenderAllowlist(context))
+      .then((context) => this.enforceRecipientAllowlist(context))
+      .then((context) => this.ensureNotDuplicate(context))
+      .then((context) => this.ensureMxRecord(context))
+      .then((context) => this.ensureNotSuppressed(context));
+  }
 
   async send(
     input: unknown,
     source: RequestSource,
     requestId: string = this.deps.ids.newId(),
   ): Promise<SendEmailResult> {
-    let email: NormalizedEmail;
+    const outcome = await this.preSend.run({ input, source, requestId });
+    if (outcome.kind === "terminal") {
+      return outcome.result;
+    }
+    return this.deliver(outcome.value.fingerprint, outcome.value.source, outcome.value.requestId);
+  }
+
+  private parse(context: SendContext): StageOutcome<ParsedSendContext> {
     try {
-      email = parseSendEmailRequest(input, this.deps.config.maxMessageBytes);
+      const email = parseSendEmailRequest(context.input, this.deps.config.maxMessageBytes);
+      return continueWith({ ...context, email });
     } catch (error) {
       if (error instanceof FmailValidationError) {
-        return errorResult(requestId, error.code);
+        return terminal(errorResult(context.requestId, error.code));
       }
       throw error;
     }
+  }
 
-    const fingerprint = await this.fingerprint(email);
-    if (!this.deps.config.allowedSenders.has(email.from)) {
-      return this.recordError(fingerprint, source, "SENDER_NOT_ALLOWED", requestId);
-    }
-    if (
-      this.deps.config.allowedRecipients !== null &&
-      !this.deps.config.allowedRecipients.has(email.to)
-    ) {
-      return this.recordError(fingerprint, source, "RECIPIENT_NOT_ALLOWED", requestId);
-    }
+  private async computeFingerprint(
+    context: ParsedSendContext,
+  ): Promise<StageOutcome<FingerprintedSendContext>> {
+    const fingerprint = await this.buildFingerprint(context.email);
+    return continueWith({ ...context, fingerprint });
+  }
 
+  private async enforceSenderAllowlist(
+    context: FingerprintedSendContext,
+  ): Promise<StageOutcome<FingerprintedSendContext>> {
+    if (!this.deps.config.allowedSenders.has(context.email.from)) {
+      return terminal(
+        await this.recordError(
+          context.fingerprint,
+          context.source,
+          "SENDER_NOT_ALLOWED",
+          context.requestId,
+        ),
+      );
+    }
+    return continueWith(context);
+  }
+
+  private async enforceRecipientAllowlist(
+    context: FingerprintedSendContext,
+  ): Promise<StageOutcome<FingerprintedSendContext>> {
+    const { allowedRecipients } = this.deps.config;
+    if (allowedRecipients !== null && !allowedRecipients.has(context.email.to)) {
+      return terminal(
+        await this.recordError(
+          context.fingerprint,
+          context.source,
+          "RECIPIENT_NOT_ALLOWED",
+          context.requestId,
+        ),
+      );
+    }
+    return continueWith(context);
+  }
+
+  private async ensureNotDuplicate(
+    context: FingerprintedSendContext,
+  ): Promise<StageOutcome<FingerprintedSendContext>> {
     const existing = await this.deps.repository.findByIdempotencyKey(
-      fingerprint.idempotencyKeyHmac,
+      context.fingerprint.idempotencyKeyHmac,
     );
     if (existing) {
-      return this.duplicateResult(existing, fingerprint.requestHash, requestId);
+      return terminal(
+        this.duplicateResult(existing, context.fingerprint.requestHash, context.requestId),
+      );
     }
+    return continueWith(context);
+  }
 
+  private async ensureMxRecord(
+    context: FingerprintedSendContext,
+  ): Promise<StageOutcome<FingerprintedSendContext>> {
     try {
-      if (!(await this.deps.mxResolver.hasMx(email.toDomain))) {
-        return this.recordError(fingerprint, source, "MX_LOOKUP_FAILED", requestId);
+      const hasMx = await this.deps.mxResolver.hasMx(context.email.toDomain);
+      if (!hasMx) {
+        return terminal(
+          await this.recordError(
+            context.fingerprint,
+            context.source,
+            "MX_LOOKUP_FAILED",
+            context.requestId,
+          ),
+        );
       }
     } catch {
-      return this.recordError(fingerprint, source, "MX_LOOKUP_FAILED", requestId);
+      return terminal(
+        await this.recordError(
+          context.fingerprint,
+          context.source,
+          "MX_LOOKUP_FAILED",
+          context.requestId,
+        ),
+      );
     }
+    return continueWith(context);
+  }
 
+  private async ensureNotSuppressed(
+    context: FingerprintedSendContext,
+  ): Promise<StageOutcome<FingerprintedSendContext>> {
     for (const provider of this.deps.providers) {
       try {
-        if (await provider.checkSuppression(email.to)) {
-          return this.recordError(fingerprint, source, "SUPPRESSED_RECIPIENT", requestId);
+        if (await provider.checkSuppression(context.email.to)) {
+          return terminal(
+            await this.recordError(
+              context.fingerprint,
+              context.source,
+              "SUPPRESSED_RECIPIENT",
+              context.requestId,
+            ),
+          );
         }
       } catch {
-        return this.recordError(fingerprint, source, "SUPPRESSION_LOOKUP_ERROR", requestId);
+        return terminal(
+          await this.recordError(
+            context.fingerprint,
+            context.source,
+            "SUPPRESSION_LOOKUP_ERROR",
+            context.requestId,
+          ),
+        );
       }
     }
-
-    return this.deliver(fingerprint, source, requestId);
+    return continueWith(context);
   }
 
   private async deliver(
@@ -264,7 +371,7 @@ export class EmailService {
     }
   }
 
-  private async fingerprint(email: NormalizedEmail): Promise<Fingerprint> {
+  private async buildFingerprint(email: NormalizedEmail): Promise<Fingerprint> {
     const [idempotencyKeyHmac, requestHash, senderAddressHmac, recipientAddressHmac] =
       await Promise.all([
         this.deps.hasher.hmac(email.idempotencyKey),

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AccessError } from "../src/domain/errors";
 import { Hasher } from "../src/domain/hash";
+import { LocalAccessVerifier } from "../src/http/access";
 import { handleHttp } from "../src/http/handler";
 import { SequentialIds, serviceConfig } from "./helpers";
 
@@ -49,6 +50,38 @@ describe("handleHttp", () => {
     );
 
     expect(response.status).toBe(401);
+  });
+
+  it("accepts requests without a JWT through the local bypass verifier", async () => {
+    let called = false;
+    const response = await handleHttp(
+      new Request("https://example.com/send", { method: "POST", body: form() }),
+      {
+        config: serviceConfig({
+          environment: "local",
+          httpEnabled: true,
+          localHttpAuthBypass: true,
+        }),
+        emailService: {
+          send: async (_input, _source, requestId = "request-1") => {
+            called = true;
+            return {
+              sendId: "send-1",
+              status: "SENT",
+              broker: "aws-ses",
+              requestId,
+              duplicate: false,
+            };
+          },
+        },
+        accessVerifier: new LocalAccessVerifier(),
+        hasher: new Hasher(hashKey),
+        ids: new SequentialIds(),
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(called).toBe(true);
   });
 
   it("passes the Access identity hash and returns a successful result", async () => {

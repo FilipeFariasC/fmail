@@ -6,6 +6,14 @@ export interface AccessVerifier {
   verify(request: Request): Promise<string>;
 }
 
+// Only reachable when ENVIRONMENT=local and LOCAL_HTTP_AUTH_BYPASS=true.
+// It gives local HTTP requests a stable identity without pretending to validate a JWT.
+export class LocalAccessVerifier implements AccessVerifier {
+  verify(): Promise<string> {
+    return Promise.resolve("local-development");
+  }
+}
+
 export class CloudflareAccessVerifier implements AccessVerifier {
   private readonly jwks: JWTVerifyGetKey;
 

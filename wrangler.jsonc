@@ -55,6 +55,7 @@
         "enabled": true,
       },
       "vars": {
+        "ENVIRONMENT": "staging",
         "EMAIL_PROVIDER_ORDER": "aws,cloudflare",
         "AWS_SES_ENABLED": "true",
         "CLOUDFLARE_EMAIL_ENABLED": "false",
@@ -68,7 +69,10 @@
         "AWS_SES_CONFIGURATION_SET": "fmail-staging",
         "ALLOWED_SENDERS": "staging@example.com",
         "ALLOWED_RECIPIENTS": "qa@example.net",
-        "HTTP_API_ENABLED": "false",
+        // Deployed staging requires CLOUDFLARE_ACCESS_ISSUER and
+        // CLOUDFLARE_ACCESS_AUDIENCE secrets. The local dev:staging script
+        // overrides ENVIRONMENT=local and enables LOCAL_HTTP_AUTH_BYPASS.
+        "HTTP_API_ENABLED": "true",
       },
       "send_email": [
         {
@@ -98,6 +102,7 @@
         "enabled": true,
       },
       "vars": {
+        "ENVIRONMENT": "production",
         "EMAIL_PROVIDER_ORDER": "aws,cloudflare",
         "AWS_SES_ENABLED": "true",
         "CLOUDFLARE_EMAIL_ENABLED": "false",

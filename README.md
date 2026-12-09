@@ -35,23 +35,23 @@ Chamador autorizado
                  registro do resultado
 ```
 
-O Worker não possui rota pública por padrão. O HTTP só é habilitado com `HTTP_API_ENABLED=true` e exige um JWT válido do Cloudflare Access.
+O Worker não possui rota pública por padrão. O staging na nuvem habilita HTTP com `HTTP_API_ENABLED=true` e exige um JWT válido do Cloudflare Access; o `mise run dev-staging` local usa um bypass explícito, restrito ao ambiente local. A produção mantém o HTTP desabilitado por padrão.
 
 ## Ambientes
 
 Cada perfil tem recursos, credenciais e cota independentes.
 
-| Perfil   | Wrangler           | Worker                          | D1                 | Cota |
-| -------- | ------------------ | ------------------------------- | ------------------ | ---- |
-| Local    | top-level          | `fmail-email-sender`            | `fmail` (local)    | 300  |
-| Staging  | `--env staging`    | `fmail-email-sender-staging`    | `fmail-staging`    | 20   |
-| Produção | `--env production` | `fmail-email-sender-production` | `fmail-production` | 300  |
+| Perfil   | Wrangler           | Worker                          | D1                 | Cota | HTTP                             |
+| -------- | ------------------ | ------------------------------- | ------------------ | ---- | -------------------------------- |
+| Local    | top-level          | `fmail-email-sender`            | `fmail` (local)    | 300  | desabilitado                     |
+| Staging  | `--env staging`    | `fmail-email-sender-staging`    | `fmail-staging`    | 20   | nuvem: Access JWT; local: bypass |
+| Produção | `--env production` | `fmail-email-sender-production` | `fmail-production` | 300  | desabilitado                     |
 
 O staging é restrito ao destinatário de teste `qa@example.net` por `ALLOWED_RECIPIENTS` e pelo binding `send_email`. A receita completa está em [`docs/deployment.md`](docs/deployment.md).
 
 ## Contrato de envio
 
-Os campos abaixo são compartilhados entre RPC e HTTP. O contrato completo está em [`docs/api-contract.md`](docs/api-contract.md).
+Os campos abaixo são compartilhados entre RPC e HTTP. O contrato compartilhado está em [`docs/api-contract.md`](docs/api-contract.md); o contrato RPC via Service Binding está em [`docs/rpc-contract.md`](docs/rpc-contract.md).
 
 | Campo             | Obrigatório | Descrição                                |
 | ----------------- | ----------- | ---------------------------------------- |
@@ -171,6 +171,7 @@ mise run dev
 - `mise run check` executa typecheck, lint, verificação de formatação e testes.
 - `mise run dev` inicia o Worker local.
 - Para variáveis locais, crie `.dev.vars` a partir de [`.env.example`](.env.example). `.dev.vars` é ignorado pelo Git.
+- Para HTTP local no staging, crie `.dev.vars.staging`, execute `mise run db-migrate-staging-local` e `mise run dev-staging`, e envie a requisição sem JWT do Access. O staging na nuvem continua exigindo Access; veja [`docs/deployment.md`](docs/deployment.md#local-http-against-staging).
 
 Os testes executam offline, com D1 local, provedores falsos e resolvedor MX falso. Nenhum teste padrão chama AWS, Cloudflare ou DNS externo. O job `verify` do GitLab CI executa `npm ci` e `npm run check`.
 
@@ -193,7 +194,9 @@ As variáveis de ambiente estão documentadas em [`.env.example`](.env.example).
 | `AWS_SES_CONFIGURATION_SET`    | Configuration Set do SES, opcional e por ambiente.     |
 | `ALLOWED_SENDERS`              | Remetentes permitidos.                                 |
 | `ALLOWED_RECIPIENTS`           | Allowlist opcional de destinatários, usada no staging. |
-| `HTTP_API_ENABLED`             | Habilita a interface HTTP opcional.                    |
+| `HTTP_API_ENABLED`             | Habilita HTTP; o staging na nuvem exige Access.        |
+| `ENVIRONMENT`                  | `local`, `staging` ou `production`.                    |
+| `LOCAL_HTTP_AUTH_BYPASS`       | Bypass HTTP local; rejeitado fora de `local`.          |
 | `CLOUDFLARE_ACCOUNT_ID`        | Conta usada na consulta de supressões da Cloudflare.   |
 
 Segredos/configuração sensível: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` (opcional), `ADDRESS_HASH_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCESS_AUDIENCE` e `CLOUDFLARE_ACCESS_ISSUER`.
@@ -221,6 +224,7 @@ O projeto usa GitLab como fonte de verdade e GitHub como espelho, com `origin` c
 - [Diagramas](docs/diagrams/README.md)
 - [Arquitetura](docs/architecture.md)
 - [Contrato da API](docs/api-contract.md)
+- [Contrato RPC](docs/rpc-contract.md)
 - [Plano de esquema D1](docs/schema-plan.md)
 - [Dados e privacidade](docs/data-and-privacy.md)
 - [Operações](docs/operations.md)
@@ -236,5 +240,5 @@ O projeto usa GitLab como fonte de verdade e GitHub como espelho, com `origin` c
 - O SES sandbox limita destinatários e volume; produção exige verificação de identidade e acesso de produção.
 - O Cloudflare Email Service exige domínio de envio configurado e pode limitar destinatários conforme o plano.
 - `UNKNOWN` exige reconciliação manual e nunca é reenviado automaticamente.
-- O HTTP permanece desabilitado por padrão.
+- O HTTP da produção permanece desabilitado por padrão; o staging o habilita atrás do Access.
 - Backup, retenção do provedor e revisão de privacidade ainda precisam ser concluídos.

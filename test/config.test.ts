@@ -61,6 +61,67 @@ describe("parseConfig", () => {
     );
   });
 
+  it("enables HTTP when Access configuration is present", () => {
+    const config = parseConfig(
+      baseEnv({
+        HTTP_API_ENABLED: "true",
+        CLOUDFLARE_ACCESS_ISSUER: "https://team.cloudflareaccess.com/",
+        CLOUDFLARE_ACCESS_AUDIENCE: "staging-audience",
+      }),
+    );
+
+    expect(config.httpEnabled).toBe(true);
+    expect(config.access).toEqual({
+      issuer: "https://team.cloudflareaccess.com",
+      audience: "staging-audience",
+    });
+  });
+
+  it("allows local HTTP without Access only when the local bypass is explicit", () => {
+    const config = parseConfig(
+      baseEnv({
+        ENVIRONMENT: "local",
+        HTTP_API_ENABLED: "true",
+        LOCAL_HTTP_AUTH_BYPASS: "true",
+      }),
+    );
+
+    expect(config.environment).toBe("local");
+    expect(config.localHttpAuthBypass).toBe(true);
+    expect(config.httpEnabled).toBe(true);
+    expect(config.access).toBeNull();
+  });
+
+  it("rejects the local HTTP bypass outside the local environment", () => {
+    expect(() =>
+      parseConfig(
+        baseEnv({
+          ENVIRONMENT: "staging",
+          HTTP_API_ENABLED: "true",
+          LOCAL_HTTP_AUTH_BYPASS: "true",
+        }),
+      ),
+    ).toThrow(/LOCAL_HTTP_AUTH_BYPASS is only allowed when ENVIRONMENT=local/);
+  });
+
+  it("rejects the local HTTP bypass when HTTP is disabled", () => {
+    expect(() =>
+      parseConfig(
+        baseEnv({
+          ENVIRONMENT: "local",
+          HTTP_API_ENABLED: "false",
+          LOCAL_HTTP_AUTH_BYPASS: "true",
+        }),
+      ),
+    ).toThrow(/LOCAL_HTTP_AUTH_BYPASS requires HTTP_API_ENABLED=true/);
+  });
+
+  it("rejects an unknown environment", () => {
+    expect(() => parseConfig(baseEnv({ ENVIRONMENT: "development" }))).toThrow(
+      /ENVIRONMENT must be local, staging, or production/,
+    );
+  });
+
   it("rejects an enabled provider missing from the order", () => {
     expect(() =>
       parseConfig(

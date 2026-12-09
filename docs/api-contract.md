@@ -70,17 +70,22 @@ interface RequestSource {
 ```
 
 - RPC: `kind = "internal"`, `identityHmac = null`.
-- HTTP: `kind = "http"`, `identityHmac = HMAC(Cloudflare Access subject)`.
+- HTTP: `kind = "http"`, `identityHmac = HMAC(Cloudflare Access subject)`. The local-only dev bypass uses a fixed `local-development` subject.
 
 ## RPC interface
 
 ```ts
-export class FmailEntrypoint extends WorkerEntrypoint<Env> {
-  async sendEmail(request: SendEmailRequest): Promise<SendEmailResult>;
+export class FmailWorker extends WorkerEntrypoint<Env> {
+  // Runtime input is validated; callers use the SendEmailRequest type.
+  async sendEmail(input: unknown): Promise<SendEmailResult>;
 }
 ```
 
 The caller declares a Service Binding to the entrypoint. No public route is required. Cloudflare RPC serializes plain objects and byte arrays; attachments are bounded before the call.
+
+The complete RPC contract, including Cloudflare's schema-less Workers RPC
+model, Service Binding configuration, TypeScript type generation, and caller
+examples, is in [`rpc-contract.md`](rpc-contract.md).
 
 RPC callers must be explicitly allowlisted by deployment configuration. A Service Binding alone is not the authorization model.
 
@@ -92,7 +97,9 @@ Content-Type: multipart/form-data; boundary=...
 Cf-Access-Jwt-Assertion: <valid Cloudflare Access JWT>
 ```
 
-The endpoint is disabled by default. When `HTTP_API_ENABLED` is not exactly `true`, the route must fail closed with `404` or `503` and no send attempt.
+The endpoint is disabled by default and in production. Staging enables it with `HTTP_API_ENABLED=true`, but every cloud request still requires a valid Access JWT. When `HTTP_API_ENABLED` is not exactly `true`, the route must fail closed with `404` or `503` and no send attempt. A missing or invalid JWT returns `401 ACCESS_UNAUTHORIZED`.
+
+Local development is the only exception: `mise run dev-staging` sets `ENVIRONMENT=local` and `LOCAL_HTTP_AUTH_BYPASS=true`. Configuration rejects that bypass outside `ENVIRONMENT=local`, so deployed staging and production always validate Access.
 
 ### Multipart fields
 
@@ -189,21 +196,20 @@ Messages must not echo addresses, message content, provider responses, stack tra
 
 ## Validation order
 
-1. Transport authentication and multipart shape.
-2. Required fields and types.
-3. Idempotency key format.
-4. Sender syntax and allowlist.
-5. Recipient syntax and recipient count.
-6. Subject and content checks.
-7. Attachment metadata and size.
-8. MX lookup.
-9. Suppression lookup.
-10. Canonical request hash.
-11. Idempotency lookup.
-12. Provider selection and quota reservation.
-13. Provider invocation.
+RPC and HTTP share the same pre-send stages; only transport authentication and multipart parsing happen earlier for HTTP. Stages run in a fixed order:
 
-A failure before step 12 does not call a provider. A suppression lookup failure creates or updates a terminal `ERROR` record and does not call a provider.
+1. Transport authentication and multipart shape (HTTP only).
+2. Field parsing and normalization: required fields and types, idempotency key format, sender and recipient syntax, subject and content, attachment metadata and size.
+3. Canonical request hash and address HMACs.
+4. Sender allowlist.
+5. Recipient allowlist.
+6. Idempotency lookup.
+7. MX lookup.
+8. Suppression lookup.
+9. Provider selection and quota reservation.
+10. Provider invocation.
+
+A failure before step 9 does not call a provider. The idempotency lookup runs before MX and suppression, so an existing record returns its result without new DNS or suppression calls. A suppression lookup failure creates or updates a terminal `ERROR` record and does not call a provider.
 
 ## Idempotency
 
@@ -227,7 +233,7 @@ A failure before step 12 does not call a provider. A suppression lookup failure 
 
 ## Security requirements
 
-- HTTP requires a validated Cloudflare Access JWT; do not trust the presence of a header alone.
+- Deployed HTTP requires a validated Cloudflare Access JWT; do not trust the presence of a header alone. The local dev bypass is explicit, environment-gated, and never available in staging or production.
 - RPC requires a Service Binding and an explicit caller allowlist.
 - Never accept a provider name, broker, source kind, or caller identity from the request body.
 - Never log request bodies, addresses, subjects, attachments, tokens, or raw provider responses.
@@ -236,4 +242,4 @@ A failure before step 12 does not call a provider. A suppression lookup failure 
 
 ## Compatibility
 
-Additive fields may be introduced in a backward-compatible way. Removing or changing a field requires a contract version change and coordinated caller migration. The HTTP OpenAPI document in [`../openapi.yaml`](../openapi.yaml) is the machine-readable form of this contract.
+Additive fields may be introduced in a backward-compatible way. Removing or changing a field requires a contract version change and coordinated caller migration. The RPC interface is defined by TypeScript types in [`rpc-contract.md`](rpc-contract.md); the HTTP OpenAPI document in [`../openapi.yaml`](../openapi.yaml) is the machine-readable form of the HTTP transport.

@@ -12,6 +12,8 @@ import type { EmailProvider } from "../src/providers/types";
 
 export function serviceConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
+    environment: "local",
+    localHttpAuthBypass: false,
     providers: [
       { broker: "aws-ses", weight: 2, limit: 2 },
       { broker: "cloudflare-email", weight: 1, limit: 1 },
@@ -56,6 +58,7 @@ export function normalizedInput(overrides: Partial<NormalizedEmail> = {}): Norma
 export class FakeProvider implements EmailProvider {
   sendCount = 0;
   suppressionCount = 0;
+  readonly sentRecipients: string[] = [];
 
   constructor(
     readonly broker: Broker,
@@ -63,8 +66,9 @@ export class FakeProvider implements EmailProvider {
     private readonly suppression: boolean | Error = false,
   ) {}
 
-  async send(_email: NormalizedEmail): Promise<ProviderResult> {
+  async send(email: NormalizedEmail): Promise<ProviderResult> {
     this.sendCount += 1;
+    this.sentRecipients.push(email.to);
     return typeof this.result === "function" ? this.result() : this.result;
   }
 
@@ -77,10 +81,41 @@ export class FakeProvider implements EmailProvider {
   }
 }
 
+export interface CapturedFetchCall {
+  readonly url: string;
+  readonly init: RequestInit | undefined;
+}
+
+// Emulates the Workers native fetch receiver rule: calling fetch as a method
+// of another object throws "Illegal invocation". A plain stub would not catch
+// that regression.
+export function receiverCheckedFetch(respond: (url: string) => Response | Promise<Response>): {
+  fetch: typeof fetch;
+  calls: CapturedFetchCall[];
+} {
+  const calls: CapturedFetchCall[] = [];
+  const fetcher = function (
+    this: unknown,
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ): Promise<Response> {
+    if (this !== undefined && this !== globalThis) {
+      return Promise.reject(new TypeError("Illegal invocation"));
+    }
+    const url = input instanceof Request ? input.url : input.toString();
+    calls.push({ url, init });
+    return Promise.resolve(respond(url));
+  } as typeof fetch;
+  return { fetch: fetcher, calls };
+}
+
 export class FakeMxResolver implements MxResolver {
+  lookupCount = 0;
+
   constructor(private readonly result: boolean | Error = true) {}
 
   async hasMx(_domain: string): Promise<boolean> {
+    this.lookupCount += 1;
     if (this.result instanceof Error) {
       throw this.result;
     }

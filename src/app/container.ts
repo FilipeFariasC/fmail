@@ -3,7 +3,7 @@ import { systemClock } from "../domain/clock";
 import { Hasher } from "../domain/hash";
 import { cryptoIdGenerator, type IdGenerator } from "../domain/id";
 import type { Env } from "../env";
-import { CloudflareAccessVerifier, type AccessVerifier } from "../http/access";
+import { CloudflareAccessVerifier, LocalAccessVerifier, type AccessVerifier } from "../http/access";
 import { DohMxResolver } from "../mx/doh";
 import { D1SendRepository } from "../storage/d1-repository";
 import type { SendRepository } from "../storage/repository";
@@ -33,8 +33,7 @@ export function createContainer(env: Env): AppContainer {
     clock: systemClock,
     ids: cryptoIdGenerator,
   });
-  const accessVerifier =
-    config.httpEnabled && config.access ? new CloudflareAccessVerifier(config.access) : null;
+  const accessVerifier = createAccessVerifier(config);
 
   return {
     config,
@@ -44,4 +43,14 @@ export function createContainer(env: Env): AppContainer {
     hasher,
     ids: cryptoIdGenerator,
   };
+}
+
+function createAccessVerifier(config: AppConfig): AccessVerifier | null {
+  if (!config.httpEnabled) {
+    return null;
+  }
+  if (config.localHttpAuthBypass) {
+    return new LocalAccessVerifier();
+  }
+  return config.access ? new CloudflareAccessVerifier(config.access) : null;
 }

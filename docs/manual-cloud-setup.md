@@ -8,11 +8,11 @@ Use it together with [`deployment.md`](deployment.md). The deployment document i
 
 ## Environment model
 
-| Profile    | Worker                          | D1                 | Sender                | Test/recipient policy      | Quota |
-| ---------- | ------------------------------- | ------------------ | --------------------- | -------------------------- | ----- |
-| Local      | `fmail-email-sender`            | local `fmail`      | local placeholder     | local `ALLOWED_RECIPIENTS` | 300   |
-| Staging    | `fmail-email-sender-staging`    | `fmail-staging`    | `staging@example.com` | only `qa@example.net`      | 20    |
-| Production | `fmail-email-sender-production` | `fmail-production` | `noreply@example.com` | normal recipients          | 300   |
+| Profile    | Worker                          | D1                 | Sender                | Test/recipient policy      | Quota | HTTP                             |
+| ---------- | ------------------------------- | ------------------ | --------------------- | -------------------------- | ----- | -------------------------------- |
+| Local      | `fmail-email-sender`            | local `fmail`      | local placeholder     | local `ALLOWED_RECIPIENTS` | 300   | disabled                         |
+| Staging    | `fmail-email-sender-staging`    | `fmail-staging`    | `staging@example.com` | only `qa@example.net`      | 20    | cloud: Access JWT; local: bypass |
+| Production | `fmail-email-sender-production` | `fmail-production` | `noreply@example.com` | normal recipients          | 300   | disabled                         |
 
 Replace every `example.com`/`example.net` value with your real domain and addresses. Each profile must have its own D1 database, sender identity, credentials, API token, Access application, and SES configuration set.
 
@@ -31,7 +31,13 @@ Replace every `example.com`/`example.net` value with your real domain and addres
    wrangler whoami
    ```
 
-3. Configure an AWS CLI profile for staging and another for production. Using separate AWS accounts is strongly preferred.
+3. Install or verify `cloudflared` for testing the cloud Access path:
+
+   ```sh
+   cloudflared --version
+   ```
+
+4. Configure an AWS CLI profile for staging and another for production. Using separate AWS accounts is strongly preferred.
 
    ```sh
    aws configure --profile fmail-staging
@@ -40,9 +46,9 @@ Replace every `example.com`/`example.net` value with your real domain and addres
    aws sts get-caller-identity --profile fmail-production
    ```
 
-4. Confirm the sending domains and DNS access. You will add Cloudflare Email Sending records and AWS SES DKIM records for the same domain.
+5. Confirm the sending domains and DNS access. You will add Cloudflare Email Sending records and AWS SES DKIM records for the same domain.
 
-5. Obtain the Cloudflare account ID from the dashboard or `wrangler whoami`. Do not commit it as a secret.
+6. Obtain the Cloudflare account ID from the dashboard or `wrangler whoami`. Do not commit it as a secret.
 
 ## 2. Create Cloudflare D1 databases
 
@@ -96,16 +102,16 @@ Keep `CLOUDFLARE_EMAIL_ENABLED=false` in both environments until the domain and 
 
 ## 4. Configure Cloudflare Access for HTTP
 
-Skip this section while `HTTP_API_ENABLED=false`.
+Staging has `HTTP_API_ENABLED=true`; production keeps it `false` until explicitly approved.
 
 1. Open **Zero Trust → Access → Applications**.
-2. Create a self-hosted application for the FMail HTTP endpoint.
+2. Create a dedicated self-hosted application for staging.
 3. Add a policy that allows only the intended users or service tokens.
 4. Record the application audience (AUD) tag.
 5. Record the team domain issuer, for example `https://your-team.cloudflareaccess.com`.
-6. Set `HTTP_API_ENABLED=true` and configure `CLOUDFLARE_ACCESS_AUDIENCE` and `CLOUDFLARE_ACCESS_ISSUER` for that environment.
+6. Set `CLOUDFLARE_ACCESS_AUDIENCE` and `CLOUDFLARE_ACCESS_ISSUER` as staging secrets.
 
-The Worker validates the JWT signature, issuer, audience, and expiry. Do not enable HTTP without Access.
+The Worker validates the JWT signature, issuer, audience, and expiry. Do not enable HTTP without Access. Deployed staging always requires Access because its `ENVIRONMENT=staging`; local `mise run dev-staging` uses an explicit local-only bypass. See [`deployment.md`](deployment.md#local-http-against-staging).
 
 ## 5. Create Cloudflare API tokens
 
@@ -257,14 +263,14 @@ wrangler secret put --env staging CLOUDFLARE_ACCOUNT_ID
 wrangler secret put --env staging CLOUDFLARE_API_TOKEN
 ```
 
-If HTTP is enabled, also set:
+Staging requires the Access secrets because `HTTP_API_ENABLED=true`:
 
 ```sh
 wrangler secret put --env staging CLOUDFLARE_ACCESS_AUDIENCE
 wrangler secret put --env staging CLOUDFLARE_ACCESS_ISSUER
 ```
 
-Repeat the same commands with `--env production` and production values. Verify:
+Repeat the same commands with `--env production` and production values. Set the production Access secrets only when HTTP is enabled there. Verify:
 
 ```sh
 wrangler secret list --env staging
@@ -298,8 +304,10 @@ The dry-run output must show:
 
 - `env.DB` as `fmail-staging`;
 - `env.EMAIL` restricted to `qa@example.net`;
+- `ENVIRONMENT=staging`;
 - `AWS_SES_ENABLED=true`;
 - `CLOUDFLARE_EMAIL_ENABLED=false`;
+- `HTTP_API_ENABLED=true`;
 - `MONTHLY_EMAIL_LIMIT=20`;
 - `AWS_SES_REGION=us-east-1`;
 - `AWS_SES_CONFIGURATION_SET=fmail-staging`.
@@ -311,13 +319,13 @@ mise run dry-run-production
 mise run deploy-production
 ```
 
-Production must show `env.DB` as `fmail-production`, the production sender restriction, `MONTHLY_EMAIL_LIMIT=300`, and `AWS_SES_CONFIGURATION_SET=fmail-production`.
+Production must show `env.DB` as `fmail-production`, `ENVIRONMENT=production`, the production sender restriction, `HTTP_API_ENABLED=false`, `MONTHLY_EMAIL_LIMIT=300`, and `AWS_SES_CONFIGURATION_SET=fmail-production`.
 
 Do not deploy production before staging verification.
 
 ## 12. Smoke-test staging
 
-Send a controlled message through the Service Binding from an authorized caller Worker. If you use HTTP, enable it only behind Access and use an Access-authenticated request.
+Send a controlled message through the Service Binding from an authorized caller Worker. Staging also enables HTTP behind Cloudflare Access. Verify that a cloud staging request without a JWT returns `401 ACCESS_UNAUTHORIZED`; local `mise run dev-staging` intentionally bypasses Access. See [`deployment.md`](deployment.md#local-http-against-staging).
 
 Check D1 metadata:
 
@@ -372,8 +380,8 @@ Then set `CLOUDFLARE_EMAIL_ENABLED=true` in staging, validate, and only later co
 | `SUPPRESSION_LOOKUP_ERROR`                           | Missing SES permission or Cloudflare token  | Check IAM `ses:GetSuppressedDestination` and Cloudflare Email Sending Read. |
 | `RECIPIENT_NOT_ALLOWED`                              | Staging recipient restriction               | Send only to the approved staging recipient.                                |
 | `QUOTA_EXHAUSTED`                                    | Environment monthly limit reached           | Check `send_requests` capacity; do not bypass D1.                           |
-| HTTP 404                                             | `HTTP_API_ENABLED=false`                    | Expected by default. Enable only with Access.                               |
-| HTTP 401                                             | Missing/invalid Access JWT                  | Check Access audience, issuer, and token.                                   |
+| HTTP 404                                             | `HTTP_API_ENABLED=false`                    | Expected in production and the local top-level profile.                     |
+| HTTP 401                                             | Missing/invalid Access JWT                  | Check Access audience, issuer, and token; cloud staging requires Access.    |
 | Retention not running                                | Cron or config error                        | Check Wrangler triggers and Worker logs.                                    |
 
 ## Final checklist
@@ -385,7 +393,9 @@ Then set `CLOUDFLARE_EMAIL_ENABLED=true` in staging, validate, and only later co
 - [ ] Separate `ADDRESS_HASH_KEY` values.
 - [ ] Staging restricted to `qa@example.net`.
 - [ ] Cloudflare Email Sending disabled until validated.
-- [ ] Access configured before HTTP is enabled.
+- [ ] Staging Access application and secrets configured before deploying with HTTP enabled.
+- [ ] Local `mise run dev-staging` HTTP request verified without Access.
+- [ ] Cloud staging returns `401 ACCESS_UNAUTHORIZED` without a valid Access JWT.
 - [ ] Migrations applied to each D1 database.
 - [ ] Dry-run output reviewed for each environment.
 - [ ] Staging controlled send verified.

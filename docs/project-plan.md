@@ -55,7 +55,7 @@ Build FMail: a small Cloudflare Worker that sends one email per request through 
 9. Only pre-send validation is in scope.
 10. Known suppression lookup failure produces `ERROR` and blocks sending.
 11. Sender and recipient addresses are HMAC-hashed; domains are stored in plaintext.
-12. The HTTP source identity is derived from a validated Cloudflare Access JWT.
+12. The deployed HTTP source identity is derived from a validated Cloudflare Access JWT; local development uses an explicit environment-gated bypass.
 13. D1 stores metadata only.
 14. GitLab is the primary remote and GitHub is the mirror; both are configured.
 15. Staging and production use separate Workers, D1 databases, sender identities, secrets, API tokens, and quotas.
@@ -136,17 +136,17 @@ Shared files such as `wrangler.jsonc`, lockfiles, migrations, and CI configurati
 
 ## Risks
 
-| Risk                                           | Impact                                        | Mitigation                                                   |
-| ---------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------ |
-| Duplicate delivery after timeout               | Recipient receives two emails                 | `UNKNOWN` status, no automatic fallback, idempotency key     |
-| Quota overshoot                                | More than the environment limit               | Atomic D1 reservation; held reservations for pending/unknown |
-| Provider capability mismatch                   | AWS accepts a message Cloudflare would reject | Enforce the strictest common limits before the chain         |
-| 20 MB input becomes larger after MIME encoding | Provider rejects oversized message            | Adapter-specific encoded-size checks before send             |
-| Suppression lookup outage                      | Possible send to suppressed address           | `ERROR` and fail closed                                      |
-| PII in logs or D1                              | Privacy and security exposure                 | HMAC, metadata-only schema, redaction tests                  |
-| HTTP exposure                                  | Open relay or abuse                           | Disabled default, Access JWT, platform rate limits           |
-| Secret leakage                                 | Unauthorized AWS use                          | Worker secrets, least privilege, rotation, secret scanning   |
-| Git remote overwrite                           | Lost or misrouted history                     | Read-only preflight; never overwrite existing remotes        |
+| Risk                                           | Impact                                        | Mitigation                                                                                 |
+| ---------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Duplicate delivery after timeout               | Recipient receives two emails                 | `UNKNOWN` status, no automatic fallback, idempotency key                                   |
+| Quota overshoot                                | More than the environment limit               | Atomic D1 reservation; held reservations for pending/unknown                               |
+| Provider capability mismatch                   | AWS accepts a message Cloudflare would reject | Enforce the strictest common limits before the chain                                       |
+| 20 MB input becomes larger after MIME encoding | Provider rejects oversized message            | Adapter-specific encoded-size checks before send                                           |
+| Suppression lookup outage                      | Possible send to suppressed address           | `ERROR` and fail closed                                                                    |
+| PII in logs or D1                              | Privacy and security exposure                 | HMAC, metadata-only schema, redaction tests                                                |
+| HTTP exposure                                  | Open relay or abuse                           | Disabled default, Access JWT in deployed profiles, local-only bypass, platform rate limits |
+| Secret leakage                                 | Unauthorized AWS use                          | Worker secrets, least privilege, rotation, secret scanning                                 |
+| Git remote overwrite                           | Lost or misrouted history                     | Read-only preflight; never overwrite existing remotes                                      |
 
 ## Open questions
 

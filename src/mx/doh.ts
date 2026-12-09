@@ -14,11 +14,15 @@ const MX_RECORD_TYPE = 15;
 const NO_ERROR = 0;
 const NXDOMAIN = 3;
 
+// Call the global fetch as a free function. Passing the native fetch around
+// and invoking it through another object throws "Illegal invocation" in Workers.
+const globalFetch: typeof fetch = (input, init) => fetch(input, init);
+
 export class DohMxResolver implements MxResolver {
   constructor(
     private readonly endpoint = "https://cloudflare-dns.com/dns-query",
-    private readonly timeoutMs = 5_000,
-    private readonly fetcher: typeof fetch = fetch,
+    private readonly timeoutMs = 30_000,
+    private readonly fetcher: typeof fetch = globalFetch,
   ) {}
 
   async hasMx(domain: string): Promise<boolean> {

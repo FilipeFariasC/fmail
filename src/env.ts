@@ -16,6 +16,8 @@ export interface FmailEnv {
   ALLOWED_SENDERS?: string;
   ALLOWED_RECIPIENTS?: string;
   HTTP_API_ENABLED?: string;
+  ENVIRONMENT?: string;
+  LOCAL_HTTP_AUTH_BYPASS?: string;
 
   AWS_ACCESS_KEY_ID?: string;
   AWS_SECRET_ACCESS_KEY?: string;

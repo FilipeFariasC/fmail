@@ -1,6 +1,6 @@
 import { HttpError } from "../domain/errors";
 
-const OVERHEAD_BYTES = 1_048_576;
+const BODY_OVERHEAD_BYTES = 1_048_576;
 
 export async function parseMultipartSend(
   request: Request,
@@ -11,14 +11,20 @@ export async function parseMultipartSend(
     throw new HttpError(400, "VALIDATION_ERROR", "Expected multipart/form-data.");
   }
 
+  const bodyLimit = maxBytes + BODY_OVERHEAD_BYTES;
   const declaredLength = Number(request.headers.get("content-length") ?? "0");
-  if (Number.isFinite(declaredLength) && declaredLength > maxBytes + OVERHEAD_BYTES) {
+  if (Number.isFinite(declaredLength) && declaredLength > bodyLimit) {
     throw new HttpError(413, "PAYLOAD_TOO_LARGE", "The request is too large.");
   }
 
+  const body = await readBody(request, bodyLimit);
+  const headers = new Headers(request.headers);
+  // The buffered body has its own length; the original header may be absent or wrong.
+  headers.delete("content-length");
+
   let form: FormData;
   try {
-    form = await request.formData();
+    form = await new Request(request.url, { method: "POST", headers, body }).formData();
   } catch {
     throw new HttpError(400, "VALIDATION_ERROR", "Invalid multipart body.");
   }
@@ -42,6 +48,46 @@ export async function parseMultipartSend(
     ...(fromDisplayName === undefined ? {} : { fromDisplayName }),
     ...(attachment === undefined ? {} : { attachment }),
   };
+}
+
+async function readBody(request: Request, limit: number): Promise<Uint8Array> {
+  if (request.body === null) {
+    throw new HttpError(400, "VALIDATION_ERROR", "Missing multipart body.");
+  }
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+
+  try {
+    for (;;) {
+      const result = (await reader.read()) as { done: boolean; value?: unknown };
+      if (result.done) {
+        break;
+      }
+      if (!(result.value instanceof Uint8Array)) {
+        continue;
+      }
+
+      size += result.value.byteLength;
+      if (size > limit) {
+        // Cancellation is best effort; the size rejection is authoritative.
+        await reader.cancel().catch(() => undefined);
+        throw new HttpError(413, "PAYLOAD_TOO_LARGE", "The request is too large.");
+      }
+      chunks.push(result.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const body = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return body;
 }
 
 async function parseAttachment(form: FormData, maxBytes: number): Promise<unknown> {

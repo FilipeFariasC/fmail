@@ -270,6 +270,8 @@ Production must show `env.DB` as `fmail-production`, `ENVIRONMENT=production`, `
 - Retention is six months and the Cron Trigger is present.
 - Cloud staging HTTP returns `401 ACCESS_UNAUTHORIZED` without a valid Access JWT and accepts a valid JWT; production HTTP returns `404` while disabled.
 - Local `mise run dev-staging` accepts HTTP without Access and never uses the local bypass in a deployed profile.
+- RPC is reachable only through the allowlisted Service Binding consumers; no public route or unallowlisted Worker can call `sendEmail`.
+- Suppression lookups are real outside tests; no fail-open stub is used by the deployed Worker.
 - Logs contain no addresses, content, tokens, or raw provider responses.
 
 ## 10. Rollback

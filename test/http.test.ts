@@ -68,4 +68,24 @@ describe("parseMultipartSend", () => {
 
     await expect(parseMultipartSend(request, 2)).rejects.toMatchObject({ status: 413 });
   });
+
+  it("rejects an oversized body without relying on content-length", async () => {
+    const boundary = "----fmail-test";
+    const body = [
+      `--${boundary}`,
+      'Content-Disposition: form-data; name="content"',
+      "",
+      "x".repeat(1_048_600),
+      `--${boundary}--`,
+      "",
+    ].join("\r\n");
+    const request = new Request("https://example.com/send", {
+      method: "POST",
+      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+      body,
+    });
+    expect(request.headers.get("content-length")).toBeNull();
+
+    await expect(parseMultipartSend(request, 1)).rejects.toMatchObject({ status: 413 });
+  });
 });

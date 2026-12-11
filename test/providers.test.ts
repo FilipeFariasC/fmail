@@ -1,4 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 import { AwsSesApiError, type AwsSesApi } from "../src/providers/aws-ses/api";
 import { AwsSesProvider } from "../src/providers/aws-ses/provider";
 import type { CloudflareSuppressionApi } from "../src/providers/cloudflare-email/api";
@@ -121,5 +126,29 @@ describe("CloudflareEmailProvider", () => {
       kind: "ambiguous",
       code: "PROVIDER_UNAVAILABLE",
     });
+  });
+
+  it("logs only a bounded code for provider errors", async () => {
+    const error = new Error("recipient@example.net was rejected with raw details") as Error & {
+      code: string;
+    };
+    error.code = "E_INTERNAL_SERVER_ERROR";
+    const binding = {
+      send: async () => {
+        throw error;
+      },
+    } as SendEmail;
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const provider = new CloudflareEmailProvider(binding, new FakeSuppressionApi());
+
+    await expect(provider.send(normalizedInput())).resolves.toEqual({
+      kind: "ambiguous",
+      code: "PROVIDER_UNAVAILABLE",
+    });
+
+    const logged = JSON.stringify(errorLog.mock.calls);
+    expect(logged).toContain("PROVIDER_UNAVAILABLE");
+    expect(logged).not.toContain("recipient@example.net");
+    expect(logged).not.toContain("raw details");
   });
 });

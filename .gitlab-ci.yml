@@ -12,12 +12,14 @@ sast:
   stage: test
 verify:
   stage: test
-  image: node:22
+  # Pinned to the same Node version as mise.toml instead of the mutable node:22 tag.
+  image: node:22.23.5
   script:
     - npm ci
     - npm run check
 include:
   - template: Security/SAST.gitlab-ci.yml
   - template: Security/Secret-Detection.gitlab-ci.yml
+  - template: Security/Dependency-Scanning.gitlab-ci.yml
 secret_detection:
   stage: secret-detection

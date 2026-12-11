@@ -60,10 +60,12 @@ export class CloudflareEmailProvider implements EmailProvider {
       return { kind: "accepted", messageId: result.messageId };
     } catch (error) {
       const code = errorCode(error);
-      if (code !== null && rejectedCodes.has(code)) {
-        return { kind: "rejected", code: "PROVIDER_REJECTED" };
-      }
-      return { kind: "ambiguous", code: "PROVIDER_UNAVAILABLE" };
+      const result: ProviderResult =
+        code !== null && rejectedCodes.has(code)
+          ? { kind: "rejected", code: "PROVIDER_REJECTED" }
+          : { kind: "ambiguous", code: "PROVIDER_UNAVAILABLE" };
+      console.error("fmail_cloudflare_email_error", { code: result.code });
+      return result;
     }
   }
 

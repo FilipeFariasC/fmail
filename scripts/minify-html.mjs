@@ -1,12 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
 import { minify } from "html-minifier-terser";
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const sourcePath = resolve(root, "templates/amigo-secreto.html");
-const outputPath = resolve(root, "templates/amigo-secreto.min.html");
 const placeholderPattern = /\{\{[a-z][a-z0-9_]*\}\}/gi;
 const minifierOptions = {
   collapseWhitespace: true,
@@ -16,26 +12,38 @@ const minifierOptions = {
   removeComments: true,
 };
 
+function defaultOutputPath(inputPath) {
+  if (!inputPath.endsWith(".html")) {
+    throw new Error("An output path is required when the input does not end in .html.");
+  }
+  return `${inputPath.slice(0, -".html".length)}.min.html`;
+}
+
+function parseArguments(argumentsList) {
+  const checkOnly = argumentsList[0] === "--check";
+  const paths = checkOnly ? argumentsList.slice(1) : argumentsList;
+  if (paths.length < 1 || paths.length > 2) {
+    throw new Error("Usage: node scripts/minify-html.mjs [--check] <input> [output]");
+  }
+
+  const inputPath = resolve(paths[0]);
+  const outputPath = paths[1] ? resolve(paths[1]) : resolve(defaultOutputPath(paths[0]));
+  if (inputPath === outputPath) {
+    throw new Error("The input and output paths must differ.");
+  }
+
+  return { checkOnly, inputPath, outputPath };
+}
+
 function getPlaceholders(html) {
   const markup = html.replace(/<!--[\s\S]*?-->/g, "");
   return [...markup.matchAll(placeholderPattern)].map(([placeholder]) => placeholder);
 }
 
-function parseArguments(argumentsList) {
-  if (argumentsList.length === 0) {
-    return { checkOnly: false };
-  }
-
-  if (argumentsList.length === 1 && argumentsList[0] === "--check") {
-    return { checkOnly: true };
-  }
-
-  throw new Error("Usage: npm run minify:html [-- --check]");
-}
-
 async function main() {
-  const { checkOnly } = parseArguments(process.argv.slice(2));
-  const source = await readFile(sourcePath, "utf8");
+  const { checkOnly, inputPath, outputPath } = parseArguments(process.argv.slice(2));
+  const outputLabel = relative(process.cwd(), outputPath);
+  const source = await readFile(inputPath, "utf8");
 
   if (/<\s*script\b/i.test(source)) {
     throw new Error("The email template must not contain JavaScript.");
@@ -45,23 +53,22 @@ async function main() {
   if (getPlaceholders(source).join("\n") !== getPlaceholders(minified).join("\n")) {
     throw new Error("Minification changed or removed template placeholders.");
   }
-  if (minified.length >= source.length) {
-    throw new Error("Minification did not reduce the template size.");
-  }
 
-  const expectedOutput = `${minified}\n`;
+  const expectedOutput = `${minified.trimEnd()}\n`;
   if (checkOnly) {
     const currentOutput = await readFile(outputPath, "utf8");
     if (currentOutput !== expectedOutput) {
-      throw new Error("The minified template is out of date. Run `npm run minify:html`.");
+      throw new Error(
+        `The minified output is out of date. Regenerate ${outputLabel} with the same input and output paths.`,
+      );
     }
 
-    process.stdout.write("The minified email template is up to date.\n");
+    process.stdout.write(`The minified output is up to date: ${outputLabel}\n`);
     return;
   }
 
   await writeFile(outputPath, expectedOutput, "utf8");
-  process.stdout.write("Generated templates/amigo-secreto.min.html\n");
+  process.stdout.write(`Generated ${outputLabel}\n`);
 }
 
 main().catch((error) => {

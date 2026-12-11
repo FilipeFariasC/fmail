@@ -21,7 +21,7 @@
     "format": "prettier --check .",
     "format:write": "prettier --write .",
     "minify:html": "node scripts/minify-html.mjs",
-    "check:html-template": "node scripts/minify-html.mjs --check",
+    "check:html-template": "node scripts/minify-html.mjs --check templates/template.html.example templates/template.min.html.example",
     "check": "npm run typecheck && npm run lint && npm run format && npm run check:html-template && npm test",
     "db:migrate:local": "wrangler d1 migrations apply fmail --local",
     "db:migrate:staging:local": "wrangler d1 migrations apply fmail-staging --local --env staging",

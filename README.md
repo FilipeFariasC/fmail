@@ -147,11 +147,13 @@ Aspectos de base legal, transferência internacional, retenção de provedores, 
 
 ## Template HTML de exemplo
 
-O convite em `templates/amigo-secreto.html` é um exemplo estático com variáveis `{{...}}`;
-FMail não as avalia nem renderiza. Para gerar `templates/amigo-secreto.min.html`, execute
-`npm run minify:html`. O comando `npm run check:html-template` verifica se a versão minificada
-está sincronizada com a fonte e já faz parte de `npm run check`. Escape valores de texto para
-HTML e valide o link de convite como URL HTTPS antes de substituir as variáveis.
+O modelo genérico em `templates/template.html.example` é um exemplo estático com variáveis
+`{{...}}`; FMail não as avalia nem renderiza. Para gerar
+`templates/template.min.html.example`, execute
+`npm run minify:html -- templates/template.html.example templates/template.min.html.example`.
+O comando `npm run check:html-template` verifica se a versão minificada está sincronizada com a
+fonte e já faz parte de `npm run check`. Escape valores de texto para HTML e valide o link como
+URL HTTPS antes de substituir as variáveis.
 
 ## Desenvolvimento local
 

@@ -147,11 +147,13 @@ Lawful basis, international transfers, provider retention, backups, and data-sub
 
 ## Example HTML template
 
-The invitation in `templates/amigo-secreto.html` is a static example with `{{...}}` variables;
-FMail does not evaluate or render them. Run `npm run minify:html` to generate
-`templates/amigo-secreto.min.html`. `npm run check:html-template` verifies that the minified
-version is synchronized with its source and is included in `npm run check`. HTML-escape text
-values and validate the invitation link as an HTTPS URL before replacing variables.
+The generic model in `templates/template.html.example` is a static example with `{{...}}`
+variables; FMail does not evaluate or render them. To generate
+`templates/template.min.html.example`, run
+`npm run minify:html -- templates/template.html.example templates/template.min.html.example`.
+`npm run check:html-template` verifies that the minified version is synchronized with its source
+and is included in `npm run check`. HTML-escape text values and validate the link as an HTTPS URL
+before replacing variables.
 
 ## Local development
 

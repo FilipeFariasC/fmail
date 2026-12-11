@@ -164,4 +164,7 @@ vite.config.ts.timestamp-*
 
 
 templates/*
+!templates/.gitkeep
+!templates/template.html.example
+!templates/template.min.html.example
 TODO.md

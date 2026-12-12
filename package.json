@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "wrangler dev --var ENVIRONMENT:local",
-    "dev:staging": "wrangler dev --env staging --var ENVIRONMENT:local --var LOCAL_HTTP_AUTH_BYPASS:true",
+    "dev:staging": "wrangler dev --env staging --var ENVIRONMENT:local --var LOCAL_HTTP_AUTH_BYPASS:true --var HTTP_API_ENABLED:true",
     "deploy:staging": "wrangler deploy --env staging",
     "deploy:production": "wrangler deploy --env production",
     "deploy:dry-run:staging": "wrangler deploy --dry-run --env staging",

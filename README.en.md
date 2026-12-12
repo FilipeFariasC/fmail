@@ -35,19 +35,19 @@ Authorized caller
                   record outcome
 ```
 
-The Worker has no public route by default. Cloud staging enables HTTP with `HTTP_API_ENABLED=true` and requires a valid Cloudflare Access JWT; local `mise run dev-staging` uses an explicit local-only bypass. Production keeps HTTP disabled by default.
+The Worker has no public route by default. Deployed staging and production keep HTTP disabled; enable it only behind Cloudflare Access with `HTTP_API_ENABLED=true`. Local `mise run dev-staging` uses an explicit local-only bypass.
 
 ## Environments
 
 Each profile has independent resources, credentials, and quota.
 
-| Profile    | Wrangler           | Worker                          | D1                 | Quota | HTTP                             |
-| ---------- | ------------------ | ------------------------------- | ------------------ | ----- | -------------------------------- |
-| Local      | top-level          | `fmail-email-sender`            | `fmail` (local)    | 300   | disabled                         |
-| Staging    | `--env staging`    | `fmail-email-sender-staging`    | `fmail-staging`    | 20    | cloud: Access JWT; local: bypass |
-| Production | `--env production` | `fmail-email-sender-production` | `fmail-production` | 300   | disabled                         |
+| Profile    | Wrangler           | Worker                          | D1                 | Quota | HTTP                         |
+| ---------- | ------------------ | ------------------------------- | ------------------ | ----- | ---------------------------- |
+| Local      | top-level          | `fmail-email-sender`            | `fmail` (local)    | 300   | disabled                     |
+| Staging    | `--env staging`    | `fmail-email-sender-staging`    | `fmail-staging`    | 20    | disabled (local dev: bypass) |
+| Production | `--env production` | `fmail-email-sender-production` | `fmail-production` | 300   | disabled                     |
 
-Staging is restricted to `qa@example.net` by `ALLOWED_RECIPIENTS` and the `send_email` binding. The full recipe is in [`docs/deployment.md`](docs/deployment.md).
+Staging has no application-level recipient allowlist (`ALLOWED_RECIPIENTS` empty) and no `send_email` destination restriction, so any valid recipient is accepted subject to the 20-send quota. Sender allowlisting is enforced by the `ALLOWED_SENDERS` Worker secret. The full recipe is in [`docs/deployment.md`](docs/deployment.md).
 
 ## Send contract
 
@@ -201,15 +201,13 @@ Environment variables are documented in [`.env.example`](.env.example). Each env
 | `MAX_MESSAGE_BYTES`            | Decoded message size limit.                      |
 | `RETENTION_MONTHS`             | D1 metadata retention.                           |
 | `AWS_SES_REGION`               | Environment-configurable AWS SES region.         |
-| `AWS_SES_CONFIGURATION_SET`    | Optional per-environment SES configuration set.  |
-| `ALLOWED_SENDERS`              | Allowed sender identities.                       |
-| `ALLOWED_RECIPIENTS`           | Optional recipient allowlist, used by staging.   |
-| `HTTP_API_ENABLED`             | Enables HTTP; cloud staging requires Access.     |
+| `ALLOWED_RECIPIENTS`           | Optional recipient allowlist; empty disables it. |
+| `HTTP_API_ENABLED`             | Enables HTTP; requires Access when enabled.      |
 | `ENVIRONMENT`                  | `local`, `staging`, or `production`.             |
 | `LOCAL_HTTP_AUTH_BYPASS`       | Local-only HTTP bypass; rejected elsewhere.      |
 | `CLOUDFLARE_ACCOUNT_ID`        | Account used for Cloudflare suppression lookups. |
 
-Secrets/sensitive configuration: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` (optional), `ADDRESS_HASH_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCESS_AUDIENCE`, and `CLOUDFLARE_ACCESS_ISSUER`.
+Secrets/sensitive configuration: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` (optional), `ADDRESS_HASH_KEY`, `ALLOWED_SENDERS`, `AWS_SES_CONFIGURATION_SET` (optional), `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCESS_AUDIENCE`, and `CLOUDFLARE_ACCESS_ISSUER`.
 
 ## Deploy
 
@@ -250,5 +248,5 @@ The project uses GitLab as the source of truth and GitHub as a mirror, with `ori
 - The SES sandbox restricts recipients and volume; production requires identity verification and production access.
 - Cloudflare Email Service requires a configured sending domain and may restrict recipients by plan.
 - `UNKNOWN` requires manual reconciliation and is never retried automatically.
-- Production HTTP remains disabled by default; staging enables it behind Access.
+- Production HTTP remains disabled by default; staging is RPC-only until HTTP is explicitly enabled behind Access.
 - Backup, provider retention, and privacy review still need to be completed.

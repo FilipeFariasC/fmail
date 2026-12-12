@@ -97,9 +97,9 @@ Content-Type: multipart/form-data; boundary=...
 Cf-Access-Jwt-Assertion: <valid Cloudflare Access JWT>
 ```
 
-The endpoint is disabled by default and in production. Staging enables it with `HTTP_API_ENABLED=true`, but every cloud request still requires a valid Access JWT. When `HTTP_API_ENABLED` is not exactly `true`, the route must fail closed with `404` or `503` and no send attempt. A missing or invalid JWT returns `401 ACCESS_UNAUTHORIZED`.
+The endpoint is disabled by default in every deployed profile. Enable it per environment with `HTTP_API_ENABLED=true`; when enabled, every cloud request still requires a valid Access JWT. When `HTTP_API_ENABLED` is not exactly `true`, the route must fail closed with `404` or `503` and no send attempt. A missing or invalid JWT returns `401 ACCESS_UNAUTHORIZED`.
 
-Local development is the only exception: `mise run dev-staging` sets `ENVIRONMENT=local` and `LOCAL_HTTP_AUTH_BYPASS=true`. Configuration rejects that bypass outside `ENVIRONMENT=local`, so deployed staging and production always validate Access.
+Local development is the only exception: `mise run dev-staging` sets `ENVIRONMENT=local`, `HTTP_API_ENABLED=true`, and `LOCAL_HTTP_AUTH_BYPASS=true`. Configuration rejects that bypass outside `ENVIRONMENT=local`, so deployed staging and production always validate Access.
 
 ### Multipart fields
 
@@ -172,7 +172,7 @@ Messages must not echo addresses, message content, provider responses, stack tra
 
 - Exactly one recipient in v1.
 - Must be syntactically valid.
-- Must be present in `ALLOWED_RECIPIENTS` when that staging safety allowlist is configured.
+- Must be present in `ALLOWED_RECIPIENTS` when that optional allowlist is configured. When empty, any valid recipient is accepted.
 - Domain must resolve to at least one MX record before sending.
 - Must not be present in a known provider suppression list.
 - Suppression lookup failure is terminal `ERROR`.

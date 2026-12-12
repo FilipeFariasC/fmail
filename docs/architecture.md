@@ -53,7 +53,7 @@ flowchart TD
 ### Entrypoints
 
 - **RPC:** `WorkerEntrypoint` method used through a Service Binding. The server sets `source.kind = "internal"`. The interface is defined in [`rpc-contract.md`](rpc-contract.md).
-- **HTTP:** optional `POST /send` multipart endpoint. It is disabled unless `HTTP_API_ENABLED=true`; cloud staging enables it, production keeps it disabled. When enabled, it requires a valid Cloudflare Access JWT and derives the source identity from the `sub` claim. Local `mise run dev-staging` uses an explicit `ENVIRONMENT=local` bypass; configuration rejects the bypass in deployed profiles.
+- **HTTP:** optional `POST /send` multipart endpoint. It is disabled unless `HTTP_API_ENABLED=true`; cloud staging and production keep it disabled, and enabling it requires a Cloudflare Access JWT. When enabled, the endpoint requires a valid Access JWT and derives the source identity from the `sub` claim. Local `mise run dev-staging` uses an explicit `ENVIRONMENT=local` bypass; configuration rejects the bypass in deployed profiles.
 
 Entrypoints only parse and authenticate transport input. They do not contain provider policy or validation rules.
 

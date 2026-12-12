@@ -35,19 +35,19 @@ Chamador autorizado
                  registro do resultado
 ```
 
-O Worker não possui rota pública por padrão. O staging na nuvem habilita HTTP com `HTTP_API_ENABLED=true` e exige um JWT válido do Cloudflare Access; o `mise run dev-staging` local usa um bypass explícito, restrito ao ambiente local. A produção mantém o HTTP desabilitado por padrão.
+O Worker não possui rota pública por padrão. Staging e produção na nuvem mantêm o HTTP desabilitado; habilite apenas atrás do Cloudflare Access com `HTTP_API_ENABLED=true`. O `mise run dev-staging` local usa um bypass explícito, restrito ao ambiente local.
 
 ## Ambientes
 
 Cada perfil tem recursos, credenciais e cota independentes.
 
-| Perfil   | Wrangler           | Worker                          | D1                 | Cota | HTTP                             |
-| -------- | ------------------ | ------------------------------- | ------------------ | ---- | -------------------------------- |
-| Local    | top-level          | `fmail-email-sender`            | `fmail` (local)    | 300  | desabilitado                     |
-| Staging  | `--env staging`    | `fmail-email-sender-staging`    | `fmail-staging`    | 20   | nuvem: Access JWT; local: bypass |
-| Produção | `--env production` | `fmail-email-sender-production` | `fmail-production` | 300  | desabilitado                     |
+| Perfil   | Wrangler           | Worker                          | D1                 | Cota | HTTP                         |
+| -------- | ------------------ | ------------------------------- | ------------------ | ---- | ---------------------------- |
+| Local    | top-level          | `fmail-email-sender`            | `fmail` (local)    | 300  | desabilitado                 |
+| Staging  | `--env staging`    | `fmail-email-sender-staging`    | `fmail-staging`    | 20   | desabilitado (local: bypass) |
+| Produção | `--env production` | `fmail-email-sender-production` | `fmail-production` | 300  | desabilitado                 |
 
-O staging é restrito ao destinatário de teste `qa@example.net` por `ALLOWED_RECIPIENTS` e pelo binding `send_email`. A receita completa está em [`docs/deployment.md`](docs/deployment.md).
+O staging não possui allowlist de destinatários (`ALLOWED_RECIPIENTS` vazio) nem restrição de destino no binding `send_email`; qualquer destinatário válido é aceito, limitado pela cota de 20 envios. A allowlist de remetentes é aplicada pelo secret `ALLOWED_SENDERS`. A receita completa está em [`docs/deployment.md`](docs/deployment.md).
 
 ## Contrato de envio
 
@@ -189,27 +189,25 @@ Os testes executam offline, com D1 local, provedores falsos e resolvedor MX fals
 
 As variáveis de ambiente estão documentadas em [`.env.example`](.env.example). Os valores de cada ambiente devem ser configurados no Cloudflare, e os segredos com `wrangler secret put --env <staging|production>`.
 
-| Variável                       | Finalidade                                             |
-| ------------------------------ | ------------------------------------------------------ |
-| `EMAIL_PROVIDER_ORDER`         | Ordem da cadeia de provedores.                         |
-| `AWS_SES_ENABLED`              | Habilita AWS SES.                                      |
-| `CLOUDFLARE_EMAIL_ENABLED`     | Habilita Cloudflare Email Service.                     |
-| `AWS_QUOTA_WEIGHT`             | Peso da cota da AWS.                                   |
-| `CLOUDFLARE_QUOTA_WEIGHT`      | Peso da cota da Cloudflare.                            |
-| `MONTHLY_EMAIL_LIMIT`          | Limite global mensal de envios bem-sucedidos.          |
-| `MONTHLY_EMAIL_WARN_THRESHOLD` | Limiar de alerta de cota.                              |
-| `MAX_MESSAGE_BYTES`            | Limite de mensagem decodificada.                       |
-| `RETENTION_MONTHS`             | Retenção dos metadados no D1.                          |
-| `AWS_SES_REGION`               | Região AWS SES configurável por ambiente.              |
-| `AWS_SES_CONFIGURATION_SET`    | Configuration Set do SES, opcional e por ambiente.     |
-| `ALLOWED_SENDERS`              | Remetentes permitidos.                                 |
-| `ALLOWED_RECIPIENTS`           | Allowlist opcional de destinatários, usada no staging. |
-| `HTTP_API_ENABLED`             | Habilita HTTP; o staging na nuvem exige Access.        |
-| `ENVIRONMENT`                  | `local`, `staging` ou `production`.                    |
-| `LOCAL_HTTP_AUTH_BYPASS`       | Bypass HTTP local; rejeitado fora de `local`.          |
-| `CLOUDFLARE_ACCOUNT_ID`        | Conta usada na consulta de supressões da Cloudflare.   |
+| Variável                       | Finalidade                                           |
+| ------------------------------ | ---------------------------------------------------- |
+| `EMAIL_PROVIDER_ORDER`         | Ordem da cadeia de provedores.                       |
+| `AWS_SES_ENABLED`              | Habilita AWS SES.                                    |
+| `CLOUDFLARE_EMAIL_ENABLED`     | Habilita Cloudflare Email Service.                   |
+| `AWS_QUOTA_WEIGHT`             | Peso da cota da AWS.                                 |
+| `CLOUDFLARE_QUOTA_WEIGHT`      | Peso da cota da Cloudflare.                          |
+| `MONTHLY_EMAIL_LIMIT`          | Limite global mensal de envios bem-sucedidos.        |
+| `MONTHLY_EMAIL_WARN_THRESHOLD` | Limiar de alerta de cota.                            |
+| `MAX_MESSAGE_BYTES`            | Limite de mensagem decodificada.                     |
+| `RETENTION_MONTHS`             | Retenção dos metadados no D1.                        |
+| `AWS_SES_REGION`               | Região AWS SES configurável por ambiente.            |
+| `ALLOWED_RECIPIENTS`           | Allowlist opcional; vazio desabilita a lista.        |
+| `HTTP_API_ENABLED`             | Habilita HTTP; exige Access quando habilitado.       |
+| `ENVIRONMENT`                  | `local`, `staging` ou `production`.                  |
+| `LOCAL_HTTP_AUTH_BYPASS`       | Bypass HTTP local; rejeitado fora de `local`.        |
+| `CLOUDFLARE_ACCOUNT_ID`        | Conta usada na consulta de supressões da Cloudflare. |
 
-Segredos/configuração sensível: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` (opcional), `ADDRESS_HASH_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCESS_AUDIENCE` e `CLOUDFLARE_ACCESS_ISSUER`.
+Segredos/configuração sensível: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` (opcional), `ADDRESS_HASH_KEY`, `ALLOWED_SENDERS`, `AWS_SES_CONFIGURATION_SET` (opcional), `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCESS_AUDIENCE` e `CLOUDFLARE_ACCESS_ISSUER`.
 
 ## Deploy
 
@@ -250,5 +248,5 @@ O projeto usa GitLab como fonte de verdade e GitHub como espelho, com `origin` c
 - O SES sandbox limita destinatários e volume; produção exige verificação de identidade e acesso de produção.
 - O Cloudflare Email Service exige domínio de envio configurado e pode limitar destinatários conforme o plano.
 - `UNKNOWN` exige reconciliação manual e nunca é reenviado automaticamente.
-- O HTTP da produção permanece desabilitado por padrão; o staging o habilita atrás do Access.
+- O HTTP da produção permanece desabilitado por padrão; o staging é somente RPC até que o HTTP seja habilitado explicitamente atrás do Access.
 - Backup, retenção do provedor e revisão de privacidade ainda precisam ser concluídos.

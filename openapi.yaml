@@ -3,12 +3,12 @@ info:
   title: FMail HTTP API
   version: 1.0.0
   description: |
-    Optional HTTP interface for FMail. It is disabled by default and in
-    production; cloud staging enables it with Cloudflare Access authentication.
-    Local development uses an explicit, environment-gated auth bypass. The
-    endpoint requires rate limiting and bounded multipart parsing. The canonical
-    interface is the Service Binding RPC contract; this document mirrors the
-    same send fields for HTTP clients.
+    Optional HTTP interface for FMail. It is disabled by default in every
+    deployed profile; enable it per environment with Cloudflare Access
+    authentication. Local development uses an explicit, environment-gated auth
+    bypass. The endpoint requires rate limiting and bounded multipart parsing.
+    The canonical interface is the Service Binding RPC contract; this document
+    mirrors the same send fields for HTTP clients.
 
     Maximum decoded message size, including the attachment, is 20 MB. At most
     one attachment is accepted. Only one recipient is accepted in v1.

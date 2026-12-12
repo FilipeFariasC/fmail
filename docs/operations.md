@@ -6,11 +6,11 @@ Runbook for configuration, provider enablement, quota handling, unknown reconcil
 
 ## Environment profiles
 
-| Profile    | Wrangler           | D1                 | Send binding                 | Quota | HTTP                             |
-| ---------- | ------------------ | ------------------ | ---------------------------- | ----- | -------------------------------- |
-| Local      | top-level          | `fmail` local      | local `EMAIL`                | 300   | disabled                         |
-| Staging    | `--env staging`    | `fmail-staging`    | destination `qa@example.net` | 20    | cloud: Access JWT; local: bypass |
-| Production | `--env production` | `fmail-production` | production sender            | 300   | disabled                         |
+| Profile    | Wrangler           | D1                 | Send binding   | Quota | HTTP                         |
+| ---------- | ------------------ | ------------------ | -------------- | ----- | ---------------------------- |
+| Local      | top-level          | `fmail` local      | local `EMAIL`  | 300   | disabled                     |
+| Staging    | `--env staging`    | `fmail-staging`    | no restriction | 20    | disabled (local dev: bypass) |
+| Production | `--env production` | `fmail-production` | no restriction | 300   | disabled                     |
 
 Resources, secrets, sender identities, API tokens, and quotas are independent per profile.
 
@@ -30,10 +30,8 @@ Resources, secrets, sender identities, API tokens, and quotas are independent pe
 | `MAX_MESSAGE_BYTES`            | `20000000`        | 20 MB decoded total.                                         |
 | `RETENTION_MONTHS`             | `6`               | Must be 6 for the approved retention.                        |
 | `AWS_SES_REGION`               | environment value | Example only: `us-east-1`.                                   |
-| `AWS_SES_CONFIGURATION_SET`    | empty             | Optional SES configuration set, per environment.             |
-| `ALLOWED_SENDERS`              | environment value | Comma-separated verified senders.                            |
-| `ALLOWED_RECIPIENTS`           | empty             | Optional recipient allowlist; set for staging.               |
-| `HTTP_API_ENABLED`             | `false`           | Must be exactly `true` to enable HTTP; staging sets `true`.  |
+| `ALLOWED_RECIPIENTS`           | empty             | Optional recipient allowlist; empty disables it.             |
+| `HTTP_API_ENABLED`             | `false`           | Must be exactly `true` to enable HTTP; requires Access.      |
 | `ENVIRONMENT`                  | `production`      | `local`, `staging`, or `production`; missing means deployed. |
 | `LOCAL_HTTP_AUTH_BYPASS`       | `false`           | Only with `ENVIRONMENT=local` and HTTP enabled; dev script.  |
 | `CLOUDFLARE_ACCOUNT_ID`        | environment value | Required when Cloudflare Email Service is enabled.           |
@@ -47,13 +45,13 @@ wrangler secret put --env staging AWS_ACCESS_KEY_ID
 wrangler secret put --env staging AWS_SECRET_ACCESS_KEY
 wrangler secret put --env staging AWS_SESSION_TOKEN          # optional, temporary credentials
 wrangler secret put --env staging ADDRESS_HASH_KEY
-wrangler secret put --env staging CLOUDFLARE_ACCOUNT_ID      # required when Cloudflare is enabled
-wrangler secret put --env staging CLOUDFLARE_API_TOKEN       # required when Cloudflare is enabled
-wrangler secret put --env staging CLOUDFLARE_ACCESS_AUDIENCE
-wrangler secret put --env staging CLOUDFLARE_ACCESS_ISSUER
+wrangler secret put --env staging ALLOWED_SENDERS
+wrangler secret put --env staging AWS_SES_CONFIGURATION_SET # optional
+wrangler secret put --env staging CLOUDFLARE_ACCOUNT_ID      # when Cloudflare is enabled
+wrangler secret put --env staging CLOUDFLARE_API_TOKEN       # when Cloudflare is enabled
 ```
 
-Staging requires `CLOUDFLARE_ACCESS_ISSUER` and `CLOUDFLARE_ACCESS_AUDIENCE` because `HTTP_API_ENABLED=true`. Repeat with `--env production` for production, setting the Access secrets only when HTTP is enabled there. Never reuse staging secrets in production. The Cloudflare API token needs at least the **Email Sending Read** permission for suppression lookups. The AWS principal needs only the SES send and suppression-read actions required for the configured region; validate the exact IAM actions against the SES v2 API before production.
+When HTTP is enabled for an environment, also set `CLOUDFLARE_ACCESS_AUDIENCE` and `CLOUDFLARE_ACCESS_ISSUER` for that environment. Repeat with `--env production` for production, setting the Access secrets only when HTTP is enabled there. Never reuse staging secrets in production. The Cloudflare API token needs at least the **Email Sending Read** permission for suppression lookups. The AWS principal needs only the SES send and suppression-read actions required for the configured region; validate the exact IAM actions against the SES v2 API before production.
 
 Never place these values in `wrangler.jsonc`, D1, source, logs, or `.env` committed to Git. `.env.example` contains placeholders only.
 
@@ -92,7 +90,7 @@ AWS receives the full environment allocation: 300 in production and 20 in stagin
 ### Add Cloudflare fallback
 
 1. Verify the Cloudflare sending domain and the environment's `send_email` binding.
-2. Verify the binding restrictions: staging destination `qa@example.net`; production sender allowlist.
+2. Verify the `send_email` binding is the intended one and that the `ALLOWED_SENDERS` secret contains the verified sender.
 3. Set `CLOUDFLARE_EMAIL_ENABLED=true`.
 4. Keep weights at `2:1` unless a different allocation is approved.
 5. Deploy to non-production and run a synthetic send.
@@ -213,7 +211,7 @@ Dashboards must use aggregate counts only. Do not add address, subject, content,
    ```sh
    mise run db-migrate-staging
    ```
-3. Set the staging Access secrets:
+3. If HTTP is enabled for staging, set the Access secrets:
    ```sh
    wrangler secret put --env staging CLOUDFLARE_ACCESS_ISSUER
    wrangler secret put --env staging CLOUDFLARE_ACCESS_AUDIENCE
@@ -226,7 +224,7 @@ Dashboards must use aggregate counts only. Do not add address, subject, content,
    ```sh
    mise run deploy-staging
    ```
-6. Verify configuration, Access, staging D1, the `qa@example.net` recipient restriction, and a controlled send. Cloud staging HTTP must return `401 ACCESS_UNAUTHORIZED` without a valid JWT; local `mise run dev-staging` intentionally bypasses Access.
+6. Verify configuration, staging D1, the `ALLOWED_SENDERS` secret, and a controlled send. Cloud staging HTTP returns `404` while disabled; local `mise run dev-staging` intentionally bypasses Access.
 7. Apply the production migration, validate, and deploy:
    ```sh
    mise run db-migrate-production
@@ -267,7 +265,7 @@ mise run check
 mise run dev
 ```
 
-For local staging HTTP, create `.dev.vars.staging`, run `mise run db-migrate-staging-local` and `mise run dev-staging`, and send a request without an Access JWT. The dev script sets `ENVIRONMENT=local` and `LOCAL_HTTP_AUTH_BYPASS=true`; the bypass is rejected outside local. To test the Access path locally, run `wrangler dev --env staging` directly and use a real JWT. See [`deployment.md`](deployment.md#local-http-against-staging).
+For local staging HTTP, create `.dev.vars.staging` with `ALLOWED_SENDERS`, run `mise run db-migrate-staging-local` and `mise run dev-staging`, and send a request without an Access JWT. The dev script sets `ENVIRONMENT=local`, `LOCAL_HTTP_AUTH_BYPASS=true`, and `HTTP_API_ENABLED=true`; the bypass is rejected outside local. To test the Access path locally, run `wrangler dev --env staging --var HTTP_API_ENABLED:true` directly and use a real JWT. See [`deployment.md`](deployment.md#local-http-against-staging).
 
 `mise run install` uses the committed lockfile. Create `.dev.vars` from `.env.example` for local secrets; never commit it. Tests must use local D1 and fakes, never staging or production credentials or real recipient addresses. The CI `verify` job runs the same `npm run check`.
 

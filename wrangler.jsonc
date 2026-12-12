@@ -21,16 +21,14 @@
     "MAX_MESSAGE_BYTES": "20000000",
     "RETENTION_MONTHS": "6",
     "AWS_SES_REGION": "us-east-1",
-    "AWS_SES_CONFIGURATION_SET": "",
-    "ALLOWED_SENDERS": "noreply@example.com",
-    "ALLOWED_RECIPIENTS": "qa@example.net",
+    "ALLOWED_RECIPIENTS": "",
     "HTTP_API_ENABLED": "false",
   },
+  // ALLOWED_SENDERS and AWS_SES_CONFIGURATION_SET come from .dev.vars locally
+  // and from Worker secrets in staging and production.
   "send_email": [
     {
       "name": "EMAIL",
-      // Replace with the verified sender address(es) for this environment.
-      "allowed_sender_addresses": ["noreply@example.com"],
     },
   ],
   "d1_databases": [
@@ -54,6 +52,8 @@
       "observability": {
         "enabled": true,
       },
+      // ALLOWED_SENDERS and AWS_SES_CONFIGURATION_SET are Worker secrets,
+      // set with `wrangler secret put --env staging`; they are not config vars.
       "vars": {
         "ENVIRONMENT": "staging",
         "EMAIL_PROVIDER_ORDER": "aws,cloudflare",
@@ -66,19 +66,14 @@
         "MAX_MESSAGE_BYTES": "20000000",
         "RETENTION_MONTHS": "6",
         "AWS_SES_REGION": "us-east-1",
-        "AWS_SES_CONFIGURATION_SET": "fmail-staging",
-        "ALLOWED_SENDERS": "staging@example.com",
-        "ALLOWED_RECIPIENTS": "qa@example.net",
-        // Deployed staging requires CLOUDFLARE_ACCESS_ISSUER and
-        // CLOUDFLARE_ACCESS_AUDIENCE secrets. The local dev:staging script
-        // overrides ENVIRONMENT=local and enables LOCAL_HTTP_AUTH_BYPASS.
-        "HTTP_API_ENABLED": "true",
+        // Empty disables the application-level recipient allowlist.
+        "ALLOWED_RECIPIENTS": "",
+        // Staging is RPC-only; enable HTTP only behind Cloudflare Access.
+        "HTTP_API_ENABLED": "false",
       },
       "send_email": [
         {
           "name": "EMAIL",
-          // Staging may only send to the verified test recipient.
-          "allowed_destination_addresses": ["qa@example.net"],
         },
       ],
       "d1_databases": [
@@ -101,6 +96,8 @@
       "observability": {
         "enabled": true,
       },
+      // ALLOWED_SENDERS and AWS_SES_CONFIGURATION_SET are Worker secrets,
+      // set with `wrangler secret put --env production`; they are not config vars.
       "vars": {
         "ENVIRONMENT": "production",
         "EMAIL_PROVIDER_ORDER": "aws,cloudflare",
@@ -113,16 +110,12 @@
         "MAX_MESSAGE_BYTES": "20000000",
         "RETENTION_MONTHS": "6",
         "AWS_SES_REGION": "us-east-1",
-        "AWS_SES_CONFIGURATION_SET": "fmail-production",
-        "ALLOWED_SENDERS": "noreply@example.com",
         "ALLOWED_RECIPIENTS": "",
         "HTTP_API_ENABLED": "false",
       },
       "send_email": [
         {
           "name": "EMAIL",
-          // Replace with the verified production sender address(es).
-          "allowed_sender_addresses": ["noreply@example.com"],
         },
       ],
       "d1_databases": [

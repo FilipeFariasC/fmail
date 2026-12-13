@@ -2,17 +2,17 @@
 
 ## Scope
 
-This is a deployment recipe for infrastructure that **you** create and own. The repository does not create Cloudflare or AWS resources, and no production deployment is automated. For the detailed click-by-click and CLI manual, see [`manual-cloud-setup.md`](manual-cloud-setup.md).
+This is a deployment recipe for infrastructure that **you** create and own. The repository does not create Cloudflare or AWS resources, and no production deployment is automated. For variable and secret metadata, see [`configuration.md`](configuration.md). For the detailed click-by-click and CLI manual, see [`manual-cloud-setup.md`](manual-cloud-setup.md).
 
 Each profile must have its own Worker environment, D1 database, sender identity, credentials, API tokens, and quota. Nothing is shared between staging and production.
 
 ## Environment matrix
 
-| Profile    | Wrangler target    | Worker                          | D1                 | Send binding            | Providers                                | Quota | HTTP                         |
-| ---------- | ------------------ | ------------------------------- | ------------------ | ----------------------- | ---------------------------------------- | ----- | ---------------------------- |
-| Local      | top-level config   | `fmail-email-sender`            | `fmail` (local)    | local `EMAIL`           | local/fake                               | 300   | disabled                     |
-| Staging    | `--env staging`    | `fmail-email-sender-staging`    | `fmail-staging`    | `EMAIL`, no restriction | AWS first; Cloudflare disabled initially | 20    | disabled (local dev: bypass) |
-| Production | `--env production` | `fmail-email-sender-production` | `fmail-production` | `EMAIL`, no restriction | AWS first; Cloudflare disabled initially | 300   | disabled                     |
+| Profile    | Wrangler target    | Worker             | D1                 | Send binding            | Providers                                | Quota | HTTP                         |
+| ---------- | ------------------ | ------------------ | ------------------ | ----------------------- | ---------------------------------------- | ----- | ---------------------------- |
+| Local      | top-level config   | `fmail`            | `fmail` (local)    | local `EMAIL`           | local/fake                               | 300   | disabled                     |
+| Staging    | `--env staging`    | `fmail-staging`    | `fmail-staging`    | `EMAIL`, no restriction | AWS first; Cloudflare disabled initially | 20    | disabled (local dev: bypass) |
+| Production | `--env production` | `fmail-production` | `fmail-production` | `EMAIL`, no restriction | AWS first; Cloudflare disabled initially | 300   | disabled                     |
 
 Copy `wrangler.jsonc.example` to `wrangler.jsonc` before running Wrangler; the real file is gitignored and holds your resource IDs. Replace the D1 `database_id` placeholders with your resource IDs. `ALLOWED_SENDERS` and `AWS_SES_CONFIGURATION_SET` are Worker secrets, not vars, so the real sender and configuration-set names never enter `wrangler.jsonc`. `send_email` bindings are not inherited by Wrangler environments, so each profile declares its own; the binding carries no sender or destination restriction and application-level checks enforce the sender allowlist.
 

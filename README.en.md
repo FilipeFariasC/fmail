@@ -41,11 +41,11 @@ The Worker has no public route by default. Deployed staging and production keep 
 
 Each profile has independent resources, credentials, and quota.
 
-| Profile    | Wrangler           | Worker                          | D1                 | Quota | HTTP                         |
-| ---------- | ------------------ | ------------------------------- | ------------------ | ----- | ---------------------------- |
-| Local      | top-level          | `fmail-email-sender`            | `fmail` (local)    | 300   | disabled                     |
-| Staging    | `--env staging`    | `fmail-email-sender-staging`    | `fmail-staging`    | 20    | disabled (local dev: bypass) |
-| Production | `--env production` | `fmail-email-sender-production` | `fmail-production` | 300   | disabled                     |
+| Profile    | Wrangler           | Worker             | D1                 | Quota | HTTP                         |
+| ---------- | ------------------ | ------------------ | ------------------ | ----- | ---------------------------- |
+| Local      | top-level          | `fmail`            | `fmail` (local)    | 300   | disabled                     |
+| Staging    | `--env staging`    | `fmail-staging`    | `fmail-staging`    | 20    | disabled (local dev: bypass) |
+| Production | `--env production` | `fmail-production` | `fmail-production` | 300   | disabled                     |
 
 Staging has no application-level recipient allowlist (`ALLOWED_RECIPIENTS` empty) and no `send_email` destination restriction, so any valid recipient is accepted subject to the 20-send quota. Sender allowlisting is enforced by the `ALLOWED_SENDERS` Worker secret. The full recipe is in [`docs/deployment.md`](docs/deployment.md).
 
@@ -202,7 +202,7 @@ Tests run offline with local D1, fake providers, and a fake MX resolver. No defa
 
 ## Configuration
 
-Environment variables are documented in [`.env.example`](.env.example). Each environment's values belong in Cloudflare, and secrets must use `wrangler secret put --env <staging|production>`.
+Environment variables are documented in [`.env.example`](.env.example) and full metadata in [`docs/configuration.md`](docs/configuration.md). Each environment's values belong in Cloudflare, and secrets must use `wrangler secret put --env <staging|production>`.
 
 | Variable                       | Purpose                                          |
 | ------------------------------ | ------------------------------------------------ |
@@ -244,6 +244,7 @@ The project uses GitLab as the source of truth and GitHub as a mirror, with `ori
 - [Project plan](docs/project-plan.md)
 - [Deployment and setup recipe](docs/deployment.md)
 - [Manual cloud resource setup guide](docs/manual-cloud-setup.md)
+- [Configuration metadata](docs/configuration.md)
 - [Diagrams](docs/diagrams/README.md)
 - [Architecture](docs/architecture.md)
 - [API contract](docs/api-contract.md)

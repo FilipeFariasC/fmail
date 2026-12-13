@@ -4,15 +4,15 @@
 
 This guide walks through creating and configuring FMail's Cloudflare and AWS resources manually. It is written for the account owner and does not create, change, or deploy anything by itself.
 
-Use it together with [`deployment.md`](deployment.md). The deployment document is the short operational recipe; this guide is the detailed manual checklist.
+Use it together with [`deployment.md`](deployment.md) and [`configuration.md`](configuration.md). The deployment document is the short operational recipe; the configuration document is the variable/secret metadata reference; this guide is the detailed manual checklist.
 
 ## Environment model
 
-| Profile    | Worker                          | D1                 | Sender                   | Test/recipient policy             | Quota | HTTP                         |
-| ---------- | ------------------------------- | ------------------ | ------------------------ | --------------------------------- | ----- | ---------------------------- |
-| Local      | `fmail-email-sender`            | local `fmail`      | local placeholder        | local `ALLOWED_RECIPIENTS`        | 300   | disabled                     |
-| Staging    | `fmail-email-sender-staging`    | `fmail-staging`    | `ALLOWED_SENDERS` secret | no allowlist; any valid recipient | 20    | disabled (local dev: bypass) |
-| Production | `fmail-email-sender-production` | `fmail-production` | `ALLOWED_SENDERS` secret | normal recipients                 | 300   | disabled                     |
+| Profile    | Worker             | D1                 | Sender                   | Test/recipient policy             | Quota | HTTP                         |
+| ---------- | ------------------ | ------------------ | ------------------------ | --------------------------------- | ----- | ---------------------------- |
+| Local      | `fmail`            | local `fmail`      | local placeholder        | local `ALLOWED_RECIPIENTS`        | 300   | disabled                     |
+| Staging    | `fmail-staging`    | `fmail-staging`    | `ALLOWED_SENDERS` secret | no allowlist; any valid recipient | 20    | disabled (local dev: bypass) |
+| Production | `fmail-production` | `fmail-production` | `ALLOWED_SENDERS` secret | normal recipients                 | 300   | disabled                     |
 
 Replace every `example.com` value with your real domain and addresses. Each profile must have its own D1 database, sender identity, credentials, API token, and SES configuration set. Copy `wrangler.jsonc.example` to `wrangler.jsonc` before any Wrangler command; the real file is gitignored and holds your resource IDs.
 

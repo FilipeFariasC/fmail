@@ -3,7 +3,7 @@
 // it holds real Cloudflare resource IDs; this example is safe to commit.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "fmail-email-sender",
+  "name": "fmail",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-06",
   "compatibility_flags": ["nodejs_compat"],
@@ -49,7 +49,6 @@
   },
   "env": {
     "staging": {
-      "name": "fmail-email-sender-staging",
       "workers_dev": false,
       "preview_urls": false,
       "observability": {
@@ -93,7 +92,6 @@
       },
     },
     "production": {
-      "name": "fmail-email-sender-production",
       "workers_dev": false,
       "preview_urls": false,
       "observability": {

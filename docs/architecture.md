@@ -247,8 +247,8 @@ It does not store the message body, rendered output, template, template data, su
 ## Environments
 
 - **Local:** top-level Wrangler config, workerd/Miniflare, local D1, fake providers, fake DNS resolver.
-- **Staging:** `--env staging`, separate `fmail-email-sender-staging` Worker, `fmail-staging` D1, restricted test sender/recipient, separate secrets, AWS identity, and region; quota 20.
-- **Production:** `--env production`, separate `fmail-email-sender-production` Worker, `fmail-production` D1, production secrets, AWS identity, and region; AWS enabled and Cloudflare disabled initially; quota 300.
+- **Staging:** `--env staging`, separate `fmail-staging` Worker, `fmail-staging` D1, restricted test sender/recipient, separate secrets, AWS identity, and region; quota 20.
+- **Production:** `--env production`, separate `fmail-production` Worker, `fmail-production` D1, production secrets, AWS identity, and region; AWS enabled and Cloudflare disabled initially; quota 300.
 
 No environment shares secrets, databases, sender identities, API tokens, or quota state. See [`deployment.md`](deployment.md) for the setup recipe.
 

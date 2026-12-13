@@ -73,7 +73,7 @@ The caller declares a Service Binding in its own `wrangler.jsonc`:
   "services": [
     {
       "binding": "FMAIL",
-      "service": "fmail-email-sender-production",
+      "service": "fmail-production",
     },
   ],
 }
@@ -81,11 +81,11 @@ The caller declares a Service Binding in its own `wrangler.jsonc`:
 
 Use the service name for the target environment:
 
-| Environment | Service name                    |
-| ----------- | ------------------------------- |
-| Local       | `fmail-email-sender`            |
-| Staging     | `fmail-email-sender-staging`    |
-| Production  | `fmail-email-sender-production` |
+| Environment | Service name       |
+| ----------- | ------------------ |
+| Local       | `fmail`            |
+| Staging     | `fmail-staging`    |
+| Production  | `fmail-production` |
 
 The binding name (`FMAIL` above) is chosen by the caller. Each environment must
 bind to its own FMail Worker; never point a non-production caller at the

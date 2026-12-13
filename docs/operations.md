@@ -2,7 +2,7 @@
 
 ## Scope
 
-Runbook for configuration, provider enablement, quota handling, unknown reconciliation, retention, secrets, deployment, and rollback. The Worker, migration, and offline checks are implemented; no production deployment has been performed. See [`deployment.md`](deployment.md) for the short AWS/Cloudflare recipe, [`manual-cloud-setup.md`](manual-cloud-setup.md) for the detailed manual setup guide, and [`diagrams/README.md`](diagrams/README.md) for the flow, ER, and sequence diagrams.
+Runbook for configuration, provider enablement, quota handling, unknown reconciliation, retention, secrets, deployment, and rollback. The Worker, migration, and offline checks are implemented; no production deployment has been performed. Variable and secret metadata live in [`configuration.md`](configuration.md). See [`deployment.md`](deployment.md) for the short AWS/Cloudflare recipe, [`manual-cloud-setup.md`](manual-cloud-setup.md) for the detailed manual setup guide, and [`diagrams/README.md`](diagrams/README.md) for the flow, ER, and sequence diagrams.
 
 ## Environment profiles
 

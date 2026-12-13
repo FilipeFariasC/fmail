@@ -41,11 +41,11 @@ O Worker não possui rota pública por padrão. Staging e produção na nuvem ma
 
 Cada perfil tem recursos, credenciais e cota independentes.
 
-| Perfil   | Wrangler           | Worker                          | D1                 | Cota | HTTP                         |
-| -------- | ------------------ | ------------------------------- | ------------------ | ---- | ---------------------------- |
-| Local    | top-level          | `fmail-email-sender`            | `fmail` (local)    | 300  | desabilitado                 |
-| Staging  | `--env staging`    | `fmail-email-sender-staging`    | `fmail-staging`    | 20   | desabilitado (local: bypass) |
-| Produção | `--env production` | `fmail-email-sender-production` | `fmail-production` | 300  | desabilitado                 |
+| Perfil   | Wrangler           | Worker             | D1                 | Cota | HTTP                         |
+| -------- | ------------------ | ------------------ | ------------------ | ---- | ---------------------------- |
+| Local    | top-level          | `fmail`            | `fmail` (local)    | 300  | desabilitado                 |
+| Staging  | `--env staging`    | `fmail-staging`    | `fmail-staging`    | 20   | desabilitado (local: bypass) |
+| Produção | `--env production` | `fmail-production` | `fmail-production` | 300  | desabilitado                 |
 
 O staging não possui allowlist de destinatários (`ALLOWED_RECIPIENTS` vazio) nem restrição de destino no binding `send_email`; qualquer destinatário válido é aceito, limitado pela cota de 20 envios. A allowlist de remetentes é aplicada pelo secret `ALLOWED_SENDERS`. A receita completa está em [`docs/deployment.md`](docs/deployment.md).
 
@@ -201,7 +201,7 @@ Os testes executam offline, com D1 local, provedores falsos e resolvedor MX fals
 
 ## Configuração
 
-As variáveis de ambiente estão documentadas em [`.env.example`](.env.example). Os valores de cada ambiente devem ser configurados no Cloudflare, e os segredos com `wrangler secret put --env <staging|production>`.
+As variáveis de ambiente estão documentadas em [`.env.example`](.env.example) e os metadados completos em [`docs/configuration.md`](docs/configuration.md). Os valores de cada ambiente devem ser configurados no Cloudflare, e os segredos com `wrangler secret put --env <staging|production>`.
 
 | Variável                       | Finalidade                                           |
 | ------------------------------ | ---------------------------------------------------- |
@@ -243,6 +243,7 @@ O projeto usa GitLab como fonte de verdade e GitHub como espelho, com `origin` c
 - [Plano do projeto](docs/project-plan.md)
 - [Receita de deploy e setup](docs/deployment.md)
 - [Guia manual de recursos cloud](docs/manual-cloud-setup.md)
+- [Metadados de configuração](docs/configuration.md)
 - [Diagramas](docs/diagrams/README.md)
 - [Arquitetura](docs/architecture.md)
 - [Contrato da API](docs/api-contract.md)

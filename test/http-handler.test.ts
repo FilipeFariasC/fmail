@@ -18,6 +18,14 @@ function form(): FormData {
   return data;
 }
 
+function templateForm(): FormData {
+  const data = form();
+  data.delete("content");
+  data.set("template", "Hello {{name}}");
+  data.set("templateData", JSON.stringify({ name: "Ada" }));
+  return data;
+}
+
 describe("handleHttp", () => {
   it("fails closed when HTTP is disabled", async () => {
     const response = await handleHttp(
@@ -82,6 +90,70 @@ describe("handleHttp", () => {
 
     expect(response.status).toBe(200);
     expect(called).toBe(true);
+  });
+
+  it("passes template fields to the email service", async () => {
+    let input: unknown = null;
+    const response = await handleHttp(
+      new Request("https://example.com/send", { method: "POST", body: templateForm() }),
+      {
+        config: serviceConfig({
+          environment: "local",
+          httpEnabled: true,
+          localHttpAuthBypass: true,
+        }),
+        emailService: {
+          send: async (value, _source, requestId = "request-1") => {
+            input = value;
+            return {
+              sendId: "send-1",
+              status: "SENT",
+              broker: "aws-ses",
+              requestId,
+              duplicate: false,
+            };
+          },
+        },
+        accessVerifier: new LocalAccessVerifier(),
+        hasher: new Hasher(hashKey),
+        ids: new SequentialIds(),
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(input).toMatchObject({
+      template: "Hello {{name}}",
+      templateData: { name: "Ada" },
+    });
+    expect(input).not.toHaveProperty("content");
+  });
+
+  it("maps template validation errors to 400", async () => {
+    const response = await handleHttp(
+      new Request("https://example.com/send", { method: "POST", body: templateForm() }),
+      {
+        config: serviceConfig({
+          environment: "local",
+          httpEnabled: true,
+          localHttpAuthBypass: true,
+        }),
+        emailService: {
+          send: async (_input, _source, requestId = "request-1") => ({
+            sendId: null,
+            status: "ERROR",
+            broker: null,
+            errorCode: "TEMPLATE_VALIDATION_ERROR",
+            requestId,
+            duplicate: false,
+          }),
+        },
+        accessVerifier: new LocalAccessVerifier(),
+        hasher: new Hasher(hashKey),
+        ids: new SequentialIds(),
+      },
+    );
+
+    expect(response.status).toBe(400);
   });
 
   it("passes the Access identity hash and returns a successful result", async () => {

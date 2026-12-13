@@ -205,6 +205,20 @@ curl -i -X POST http://127.0.0.1:8787/send \
   -F "contentType=text/plain"
 ```
 
+A template send replaces `content` with `template` and a JSON-encoded
+`templateData` text part. `templateData` is always required with a template.
+
+```sh
+curl -i -X POST http://127.0.0.1:8787/send \
+  -F "idempotencyKey=$(uuidgen)" \
+  -F "from=replace-me@example.com" \
+  -F "to=recipient@example.net" \
+  -F "subject=FMail template test" \
+  -F 'template=Hello {{name}}' \
+  -F 'templateData={"name":"Ada"}' \
+  -F "contentType=text/plain"
+```
+
 To exercise the deployed Access path locally, run `wrangler dev --env staging --var HTTP_API_ENABLED:true` directly instead of `mise run dev-staging`, and provide `CLOUDFLARE_ACCESS_ISSUER` and `CLOUDFLARE_ACCESS_AUDIENCE` in `.dev.vars.staging`. Then obtain a real token with `cloudflared access token --app https://fmail-staging.example.com` and send it in `Cf-Access-Jwt-Assertion`; a missing or invalid token returns `401 ACCESS_UNAUTHORIZED`. Access tokens expire; rerun `cloudflared access token` when needed.
 
 ## 7. Apply migrations
@@ -265,7 +279,7 @@ Production must show `env.DB` as `fmail-production`, `ENVIRONMENT=production`, `
 - Local `mise run dev-staging` accepts HTTP without Access and never uses the local bypass in a deployed profile.
 - RPC is reachable only through the allowlisted Service Binding consumers; no public route or unallowlisted Worker can call `sendEmail`.
 - Suppression lookups are real outside tests; no fail-open stub is used by the deployed Worker.
-- Logs contain no addresses, content, tokens, or raw provider responses.
+- Logs contain no addresses, content, templates, template data, tokens, or raw provider responses.
 
 ## 10. Rollback
 

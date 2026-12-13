@@ -202,7 +202,7 @@ Alert on:
 - retention job failure;
 - unexpected 5xx rate.
 
-Dashboards must use aggregate counts only. Do not add address, subject, content, or attachment dimensions.
+Dashboards must use aggregate counts only. Do not add address, subject, content, template, template data, rendered output, or attachment dimensions.
 
 ## Deployment
 
@@ -251,7 +251,7 @@ The GitLab `verify` job runs `yarn install --immutable` and `yarn run check`. No
 2. Check `UNKNOWN` and `ERROR` counts.
 3. Check quota capacity and held reservations.
 4. Disable the failing provider if needed.
-5. Preserve opaque IDs and timestamps; do not export message content.
+5. Preserve opaque IDs and timestamps; do not export message content, templates, template data, or rendered output.
 6. Rotate credentials if exposure is suspected.
 7. Notify the owner and follow the privacy incident process.
 8. Record the root cause and corrective action.

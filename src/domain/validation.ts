@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { textByteLength } from "./encoding";
 import { FmailValidationError } from "./errors";
+import { renderTemplate } from "./template";
 import type { EmailAttachment, FmailErrorCode, NormalizedEmail } from "./types";
 
 // Control characters are rejected deliberately to prevent header injection.
@@ -83,11 +84,64 @@ const requestSchema = z
       .min(1)
       .max(255)
       .refine((value) => !controlCharacters.test(value), "Subject contains control characters."),
-    content: z.string().min(1),
+    content: z.string().optional(),
     contentType: z.enum(["text/plain", "text/html"]),
+    template: z.string().min(1).optional(),
+    templateData: z.unknown().optional(),
     attachment: attachmentSchema.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    const hasContent = value.content !== undefined;
+    const hasTemplate = value.template !== undefined;
+    const hasTemplateData = value.templateData !== undefined;
+
+    if (hasContent && (hasTemplate || hasTemplateData)) {
+      context.addIssue({
+        code: "custom",
+        path: ["template"],
+        message: "Use content or template with templateData, not both.",
+      });
+      return;
+    }
+    if (!hasContent && !hasTemplate) {
+      context.addIssue({
+        code: "custom",
+        path: ["template"],
+        message: "A body source is required.",
+      });
+      return;
+    }
+    if (hasTemplate && !hasTemplateData) {
+      context.addIssue({
+        code: "custom",
+        path: ["templateData"],
+        message: "Template data is required with a template.",
+      });
+      return;
+    }
+    // An empty direct body keeps the legacy validation behavior; when a
+    // template is also present the body-source conflict above wins.
+    if (value.content === "") {
+      context.addIssue({
+        code: "custom",
+        path: ["content"],
+        message: "Content must not be empty.",
+      });
+    }
+  });
+
+const templateDataSchema = z.record(z.string(), z.string());
+
+// Kept separate so any malformed shape, including a non-object root, maps to
+// the template error code instead of the generic validation code.
+function parseTemplateData(input: unknown): Record<string, string> {
+  const parsed = templateDataSchema.safeParse(input);
+  if (!parsed.success) {
+    throw templateError();
+  }
+  return parsed.data;
+}
 
 export function normalizeEmail(address: string): string {
   return address.trim().toLowerCase();
@@ -103,6 +157,9 @@ export function parseSendEmailRequest(input: unknown, maxBytes: number): Normali
 
   if (!parsed.success) {
     const field = parsed.error.issues[0]?.path[0];
+    if (field === "template" || field === "templateData") {
+      throw templateError();
+    }
     const code: FmailErrorCode = field === "to" ? "RECIPIENT_SYNTAX" : "VALIDATION_ERROR";
     throw new FmailValidationError(code, "The email request is invalid.");
   }
@@ -115,12 +172,23 @@ export function parseSendEmailRequest(input: unknown, maxBytes: number): Normali
     validateAttachment(request.attachment, maxBytes);
   }
 
+  let content: string;
+  if (request.template !== undefined) {
+    const templateData = parseTemplateData(request.templateData);
+    validateTemplateInputSize(request.template, templateData, maxBytes);
+    content = renderTemplate(request.template, templateData, request.contentType, maxBytes);
+  } else if (request.content !== undefined) {
+    content = request.content;
+  } else {
+    throw templateError();
+  }
+
   const email: NormalizedEmail = {
     idempotencyKey: request.idempotencyKey,
     from,
     to,
     subject: request.subject,
-    content: request.content,
+    content,
     contentType: request.contentType,
     ...(request.fromDisplayName === undefined ? {} : { fromDisplayName: request.fromDisplayName }),
     ...(request.attachment === undefined ? {} : { attachment: request.attachment }),
@@ -158,4 +226,25 @@ function validateTotalSize(request: NormalizedEmail, maxBytes: number): void {
   if (textBytes + attachmentBytes > maxBytes) {
     throw new FmailValidationError("PAYLOAD_TOO_LARGE", "The message exceeds the size limit.");
   }
+}
+
+function validateTemplateInputSize(
+  template: string,
+  templateData: Record<string, string>,
+  maxBytes: number,
+): void {
+  const bytes = textByteLength(template) + textByteLength(JSON.stringify(templateData));
+  if (bytes > maxBytes) {
+    throw new FmailValidationError(
+      "PAYLOAD_TOO_LARGE",
+      "The template input exceeds the size limit.",
+    );
+  }
+}
+
+function templateError(): FmailValidationError {
+  return new FmailValidationError(
+    "TEMPLATE_VALIDATION_ERROR",
+    "The template or template data is invalid.",
+  );
 }

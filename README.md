@@ -53,16 +53,23 @@ O staging não possui allowlist de destinatários (`ALLOWED_RECIPIENTS` vazio) n
 
 Os campos abaixo são compartilhados entre RPC e HTTP. O contrato compartilhado está em [`docs/api-contract.md`](docs/api-contract.md); o contrato RPC via Service Binding está em [`docs/rpc-contract.md`](docs/rpc-contract.md).
 
-| Campo             | Obrigatório | Descrição                                |
-| ----------------- | ----------- | ---------------------------------------- |
-| `idempotencyKey`  | Sim         | Chave opaca para evitar envio duplicado. |
-| `from`            | Sim         | Remetente permitido e verificado.        |
-| `fromDisplayName` | Não         | Nome exibido no e-mail.                  |
-| `to`              | Sim         | Um destinatário no escopo inicial.       |
-| `subject`         | Sim         | Assunto do e-mail.                       |
-| `content`         | Sim         | Corpo em texto simples ou HTML.          |
-| `contentType`     | Sim         | `text/plain` ou `text/html`.             |
-| `attachment`      | Não         | Um anexo binário limitado.               |
+| Campo             | Obrigatório | Descrição                                    |
+| ----------------- | ----------- | -------------------------------------------- |
+| `idempotencyKey`  | Sim         | Chave opaca para evitar envio duplicado.     |
+| `from`            | Sim         | Remetente permitido e verificado.            |
+| `fromDisplayName` | Não         | Nome exibido no e-mail.                      |
+| `to`              | Sim         | Um destinatário no escopo inicial.           |
+| `subject`         | Sim         | Assunto do e-mail.                           |
+| `content`         | Condicional | Corpo em texto simples ou HTML; uma fonte.   |
+| `template`        | Condicional | Template literal com variáveis `{{key}}`.    |
+| `templateData`    | Condicional | Objeto de strings; obrigatório com template. |
+| `contentType`     | Sim         | `text/plain` ou `text/html`.                 |
+| `attachment`      | Não         | Um anexo binário limitado.                   |
+
+Envie exatamente uma fonte de corpo: `content`, ou `template` junto com
+`templateData`. No HTTP, `templateData` é uma parte de texto contendo um objeto
+JSON. Variáveis ausentes, caminhos aninhados, diretivas e placeholders malformados
+são rejeitados antes do hash e do envio.
 
 O limite máximo de mensagem decodificada, incluindo anexo, é **20 MB** (`20_000_000` bytes). O AWS SES tem limite próprio de 10 MB; mensagens acima disso podem ser recusadas pelo SES e seguir para a Cloudflare, se ela estiver habilitada.
 
@@ -73,6 +80,7 @@ O limite máximo de mensagem decodificada, incluindo anexo, é **20 MB** (`20_00
 - Consulta MX do domínio de destino.
 - Consulta de listas de supressão conhecidas dos provedores.
 - Bloqueio de cabeçalhos com CR/LF, nomes de arquivo inseguros e tipos MIME perigosos.
+- Exatamente uma fonte de corpo; placeholders de template devem resolver e valores HTML inseridos são escapados.
 - Limite de tamanho total e por anexo.
 - Remetente restrito às identidades configuradas.
 
@@ -148,12 +156,17 @@ Aspectos de base legal, transferência internacional, retenção de provedores, 
 ## Template HTML de exemplo
 
 O modelo genérico em `templates/template.html.example` é um exemplo estático com variáveis
-`{{...}}`; FMail não as avalia nem renderiza. Para gerar
-`templates/template.min.html.example`, execute
+`{{...}}`. O FMail consegue renderizá-lo quando o conteúdo é enviado como `template`, com um
+`templateData` correspondente. O arquivo não é lido automaticamente em tempo de execução. Para
+gerar `templates/template.min.html.example`, execute
 `yarn run minify:html -- templates/template.html.example templates/template.min.html.example`.
 O comando `yarn run check:html-template` verifica se a versão minificada está sincronizada com a
-fonte e já faz parte de `yarn run check`. Escape valores de texto para HTML e valide o link como
-URL HTTPS antes de substituir as variáveis.
+fonte e já faz parte de `yarn run check`.
+
+Para `text/html`, o FMail escapa apenas os valores substituídos; ele não sanitiza o template.
+Use um template confiável, valide valores de URL como `{{link}}` (por exemplo, exigindo HTTPS) e
+não coloque variáveis em scripts, CSS ou event handlers assumindo que são seguras. Para
+`text/plain`, os valores são inseridos literalmente.
 
 ## Desenvolvimento local
 

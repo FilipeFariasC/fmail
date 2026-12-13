@@ -2,7 +2,7 @@
 
 ## Contract version
 
-Version `1.0.0`. RPC and HTTP must use the same normalized request and result types. Transport-specific parsing belongs at the boundary; domain policy belongs in the application service.
+Version `1.1.0`. RPC and HTTP must use the same normalized request and result types. Transport-specific parsing belongs at the boundary; domain policy belongs in the application service. Version `1.1.0` adds the optional template body source as a backward-compatible, additive change; existing `content` requests are unchanged.
 
 ## Shared types
 
@@ -29,6 +29,22 @@ interface SendEmailRequest {
   attachment?: EmailAttachment;
 }
 
+// Alternative body source. templateData is always required with template,
+// even when the template contains no placeholders.
+interface TemplateSendEmailRequest {
+  idempotencyKey: string;
+  from: string;
+  fromDisplayName?: string;
+  to: string;
+  subject: string;
+  template: string;
+  templateData: Record<string, string>;
+  contentType: ContentType;
+  attachment?: EmailAttachment;
+}
+
+type SendEmailInput = SendEmailRequest | TemplateSendEmailRequest;
+
 interface SendEmailResult {
   sendId: string | null;
   status: SendStatus;
@@ -41,6 +57,7 @@ interface SendEmailResult {
 
 type FmailErrorCode =
   | "VALIDATION_ERROR"
+  | "TEMPLATE_VALIDATION_ERROR"
   | "SENDER_NOT_ALLOWED"
   | "RECIPIENT_NOT_ALLOWED"
   | "RECIPIENT_SYNTAX"
@@ -76,7 +93,7 @@ interface RequestSource {
 
 ```ts
 export class FmailWorker extends WorkerEntrypoint<Env> {
-  // Runtime input is validated; callers use the SendEmailRequest type.
+  // Runtime input is validated; callers use the SendEmailInput type.
   async sendEmail(input: unknown): Promise<SendEmailResult>;
 }
 ```
@@ -103,16 +120,37 @@ Local development is the only exception: `mise run dev-staging` sets `ENVIRONMEN
 
 ### Multipart fields
 
-| Part              | Type | Required | Rules                                                                  |
-| ----------------- | ---- | -------- | ---------------------------------------------------------------------- |
-| `idempotencyKey`  | text | Yes      | 16–128 printable ASCII characters; opaque to FMail.                    |
-| `from`            | text | Yes      | Valid address; must match `ALLOWED_SENDERS` and the provider identity. |
-| `fromDisplayName` | text | No       | 1–128 characters; no CR/LF or control characters.                      |
-| `to`              | text | Yes      | Exactly one valid address in v1.                                       |
-| `subject`         | text | Yes      | 1–255 characters; no CR/LF or control characters.                      |
-| `content`         | text | Yes      | Plain text or HTML according to `contentType`.                         |
-| `contentType`     | text | Yes      | `text/plain` or `text/html`.                                           |
-| `attachment`      | file | No       | Binary part; filename and MIME type are required.                      |
+| Part              | Type | Required    | Rules                                                                  |
+| ----------------- | ---- | ----------- | ---------------------------------------------------------------------- |
+| `idempotencyKey`  | text | Yes         | 16–128 printable ASCII characters; opaque to FMail.                    |
+| `from`            | text | Yes         | Valid address; must match `ALLOWED_SENDERS` and the provider identity. |
+| `fromDisplayName` | text | No          | 1–128 characters; no CR/LF or control characters.                      |
+| `to`              | text | Yes         | Exactly one valid address in v1.                                       |
+| `subject`         | text | Yes         | 1–255 characters; no CR/LF or control characters.                      |
+| `content`         | text | Conditional | Direct body; exactly one body source is required.                      |
+| `template`        | text | Conditional | Literal template with `{{key}}` placeholders; requires `templateData`. |
+| `templateData`    | text | Conditional | JSON object with flat string values; required with `template`.         |
+| `contentType`     | text | Yes         | `text/plain` or `text/html`.                                           |
+| `attachment`      | file | No          | Binary part; filename and MIME type are required.                      |
+
+Exactly one body source is required: either `content`, or `template` together
+with `templateData`. Sending neither, both, `template` without `templateData`,
+or `templateData` without `template` returns `400 TEMPLATE_VALIDATION_ERROR`.
+`templateData` must be a text part containing a JSON object; uploading it as a
+file is rejected. It is required even when the template has no placeholders;
+send `{}` in that case. Unreferenced properties are allowed. Values must be
+strings; numbers, booleans, `null`, arrays, and nested objects are rejected.
+
+Template placeholders are exactly `{{key}}` with keys matching
+`[A-Za-z_][A-Za-z0-9_]*`. Missing variables, nested paths, directives, and
+malformed or unclosed placeholders are rejected before hashing or sending, and
+the rendered body must be non-empty. Rendering is deterministic and runs before
+idempotency hashing, so providers receive the existing normalized
+`content`/`contentType` representation.
+
+Templates are capped at 10,000 placeholders. Raw template input, the rendered
+body, and the aggregate message are each bounded by the 20 MB limit. Exceeding
+any bound returns `413 PAYLOAD_TOO_LARGE` without a provider call.
 
 Exactly one `attachment` part is allowed. The filename must not contain path separators or control characters. The decoded total request size, including the attachment, must not exceed 20 MB. The attachment itself must not exceed 20 MB.
 
@@ -133,7 +171,7 @@ Exactly one `attachment` part is allowed. The filename must not contain path sep
 | ----------- | --------------------------------------------------------------------------------- |
 | `200`       | `SENT` final result.                                                              |
 | `202`       | `PENDING`; identical idempotency request is still in progress.                    |
-| `400`       | Malformed multipart or missing required field.                                    |
+| `400`       | Malformed multipart, missing field, invalid body source, or template failure.     |
 | `401`       | Missing or invalid Cloudflare Access JWT.                                         |
 | `403`       | Authenticated but sender, recipient, or caller is not allowed.                    |
 | `405`       | HTTP method other than `POST`.                                                    |
@@ -156,7 +194,9 @@ Error body:
 }
 ```
 
-Messages must not echo addresses, message content, provider responses, stack traces, or secrets.
+Messages must not echo addresses, message content, provider responses, stack traces, or secrets. Template body-source, syntax, and rendering failures return `400` with `TEMPLATE_VALIDATION_ERROR`.
+
+Inserted values are not re-scanned for placeholders; a value that contains `{{...}}` is inserted literally.
 
 ## Field rules
 
@@ -177,13 +217,25 @@ Messages must not echo addresses, message content, provider responses, stack tra
 - Must not be present in a known provider suppression list.
 - Suppression lookup failure is terminal `ERROR`.
 
-### Subject and content
+### Subject and body
 
 - Subject must be non-empty and at most 255 characters.
-- `content` must be non-empty.
 - `contentType` selects exactly one body representation.
-- HTML is passed through as untrusted content; FMail must not template, evaluate, or rewrite it.
-- Both values are excluded from D1 and logs.
+- Direct `content` must be non-empty.
+- A template body is rendered with flat, string-valued `templateData`. Every
+  `{{key}}` occurrence is replaced; a referenced key absent from the data is an
+  error, not an empty string.
+- For `text/plain`, values are inserted literally. For `text/html`, only the
+  inserted values are escaped (`&`, `<`, `>`, `"`, `'`); the template markup is
+  not sanitized or rewritten.
+- Escaping is not context-aware sanitization. Callers must supply a safe
+  template, validate URL-valued placeholders (for example, require HTTPS for
+  `{{link}}`), and must not place placeholders in script, CSS, event-handler, or
+  other special contexts and assume they are safe.
+- Template rendering runs before the canonical request hash. Providers receive
+  only the final normalized body.
+- Raw templates, template data, rendered bodies, and subjects are excluded from
+  D1 and logs.
 
 ### Attachment
 
@@ -199,8 +251,8 @@ Messages must not echo addresses, message content, provider responses, stack tra
 RPC and HTTP share the same pre-send stages; only transport authentication and multipart parsing happen earlier for HTTP. Stages run in a fixed order:
 
 1. Transport authentication and multipart shape (HTTP only).
-2. Field parsing and normalization: required fields and types, idempotency key format, sender and recipient syntax, subject and content, attachment metadata and size.
-3. Canonical request hash and address HMACs.
+2. Field parsing, body-source selection, and normalization: required fields and types, idempotency key format, sender and recipient syntax, subject, direct content or template rendering, attachment metadata and size.
+3. Canonical request hash and address HMACs. The hash covers the final rendered body.
 4. Sender allowlist.
 5. Recipient allowlist.
 6. Idempotency lookup.
@@ -214,7 +266,8 @@ A failure before step 9 does not call a provider. The idempotency lookup runs be
 ## Idempotency
 
 - The key is required for RPC and HTTP.
-- The canonical request hash includes sender, recipient, display name, subject, content, content type, attachment filename, attachment MIME type, and attachment digest.
+- The canonical request hash includes sender, recipient, display name, subject, final body (direct or rendered), content type, attachment filename, attachment MIME type, and attachment digest.
+- A template request and a direct-content request that produce the same normalized body and metadata have the same hash and are treated as duplicates.
 - The same key and same hash returns the existing result with `duplicate: true`.
 - The same key and different hash returns `ERROR` with `IDEMPOTENCY_CONFLICT`.
 - A `PENDING` duplicate returns `PENDING`; it must not start a second provider call.
@@ -236,9 +289,12 @@ A failure before step 9 does not call a provider. The idempotency lookup runs be
 - Deployed HTTP requires a validated Cloudflare Access JWT; do not trust the presence of a header alone. The local dev bypass is explicit, environment-gated, and never available in staging or production.
 - RPC requires a Service Binding and an explicit caller allowlist.
 - Never accept a provider name, broker, source kind, or caller identity from the request body.
-- Never log request bodies, addresses, subjects, attachments, tokens, or raw provider responses.
+- Never log request bodies, templates, template data, rendered output, addresses, subjects, attachments, tokens, or raw provider responses.
 - Never store plaintext addresses or message content in D1.
 - Reject CR/LF injection, path traversal, malformed MIME, and unsupported media types.
+- Template rendering performs own-property string lookup only. It does not merge
+  context objects, resolve prototype or nested paths, evaluate expressions, load
+  code or modules, or perform filesystem or network access.
 
 ## Compatibility
 

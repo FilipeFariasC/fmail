@@ -13,6 +13,14 @@ function sendForm(): FormData {
   return form;
 }
 
+function templateForm(): FormData {
+  const form = sendForm();
+  form.delete("content");
+  form.set("template", "Hello {{name}}");
+  form.set("templateData", JSON.stringify({ name: "Ada" }));
+  return form;
+}
+
 describe("parseMultipartSend", () => {
   it("maps multipart fields and an attachment", async () => {
     const form = sendForm();
@@ -53,6 +61,83 @@ describe("parseMultipartSend", () => {
     });
 
     await expect(parseMultipartSend(request, 20_000_000)).rejects.toBeInstanceOf(HttpError);
+  });
+
+  it("keeps an empty direct body a 400 error without a template", async () => {
+    const form = sendForm();
+    form.set("content", "");
+    const request = new Request("https://example.com/send", {
+      method: "POST",
+      body: form,
+    });
+
+    await expect(parseMultipartSend(request, 20_000_000)).rejects.toMatchObject({
+      status: 400,
+      code: "VALIDATION_ERROR",
+    });
+  });
+
+  it("leaves an empty content part to body-source validation when a template is present", async () => {
+    const form = templateForm();
+    form.set("content", "");
+    const request = new Request("https://example.com/send", {
+      method: "POST",
+      body: form,
+    });
+
+    const parsed = await parseMultipartSend(request, 20_000_000);
+
+    expect(parsed).toMatchObject({ content: "", template: "Hello {{name}}" });
+  });
+
+  it("maps template and template data without content", async () => {
+    const request = new Request("https://example.com/send", {
+      method: "POST",
+      body: templateForm(),
+    });
+
+    const parsed = await parseMultipartSend(request, 20_000_000);
+
+    expect(parsed).toMatchObject({
+      template: "Hello {{name}}",
+      templateData: { name: "Ada" },
+      contentType: "text/plain",
+    });
+    expect(parsed).not.toHaveProperty("content");
+  });
+
+  it("rejects template data sent as a file part", async () => {
+    const form = templateForm();
+    form.delete("templateData");
+    form.set("templateData", new File(["{}"], "template-data.json", { type: "application/json" }));
+    const request = new Request("https://example.com/send", {
+      method: "POST",
+      body: form,
+    });
+
+    await expect(parseMultipartSend(request, 20_000_000)).rejects.toMatchObject({
+      status: 400,
+      code: "TEMPLATE_VALIDATION_ERROR",
+    });
+  });
+
+  it.each([
+    ["malformed JSON", "{not-json"],
+    ["an array root", "[]"],
+    ["a scalar root", '"value"'],
+    ["a null root", "null"],
+  ])("rejects template data with %s", async (_label, templateData) => {
+    const form = templateForm();
+    form.set("templateData", templateData);
+    const request = new Request("https://example.com/send", {
+      method: "POST",
+      body: form,
+    });
+
+    await expect(parseMultipartSend(request, 20_000_000)).rejects.toMatchObject({
+      status: 400,
+      code: "TEMPLATE_VALIDATION_ERROR",
+    });
   });
 
   it("rejects an oversized attachment", async () => {

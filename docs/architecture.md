@@ -55,14 +55,14 @@ flowchart TD
 - **RPC:** `WorkerEntrypoint` method used through a Service Binding. The server sets `source.kind = "internal"`. The interface is defined in [`rpc-contract.md`](rpc-contract.md).
 - **HTTP:** optional `POST /send` multipart endpoint. It is disabled unless `HTTP_API_ENABLED=true`; cloud staging and production keep it disabled, and enabling it requires a Cloudflare Access JWT. When enabled, the endpoint requires a valid Access JWT and derives the source identity from the `sub` claim. Local `mise run dev-staging` uses an explicit `ENVIRONMENT=local` bypass; configuration rejects the bypass in deployed profiles.
 
-Entrypoints only parse and authenticate transport input. They do not contain provider policy or validation rules.
+Entrypoints only parse and authenticate transport input. They do not contain provider policy or validation rules. The HTTP adapter parses the `templateData` JSON text part into a plain object; RPC receives the structured object directly. Both converge on the same domain validation and rendering path.
 
 ### Application service
 
 Owns one send use case. The pre-send stages are composed once in a static pipeline; delivery starts only after a prepared context leaves it:
 
-1. Normalize and validate the request.
-2. Compute the HMAC fingerprint and canonical request hash.
+1. Normalize and validate the request, select exactly one body source, and render templates.
+2. Compute the HMAC fingerprint and canonical request hash from the final body.
 3. Enforce the sender and recipient allowlists.
 4. Check idempotency before DNS or suppression work.
 5. Validate the recipient MX record and provider suppression lists.
@@ -208,6 +208,9 @@ Validation is performed before the first provider call:
 - allowed-sender identity check and optional recipient allowlist;
 - configuration checks for provider selection and quotas;
 - content-type check;
+- exactly-one-body-source check (`content`, or `template` with `templateData`);
+- flat `{{key}}` template rendering with string-only data, missing-variable rejection, and HTML escaping of inserted values;
+- template input, rendered-output, and placeholder-count limits;
 - header injection rejection;
 - filename and MIME validation;
 - total decoded size and per-attachment size;
@@ -227,7 +230,7 @@ D1 stores only:
 - quota period, broker allocation, reservation state;
 - timestamps and expiry.
 
-It does not store the message body, subject, attachment, plaintext address, raw provider response, or credentials. See [`schema-plan.md`](schema-plan.md) and [`data-and-privacy.md`](data-and-privacy.md).
+It does not store the message body, rendered output, template, template data, subject, attachment, plaintext address, raw provider response, or credentials. See [`schema-plan.md`](schema-plan.md) and [`data-and-privacy.md`](data-and-privacy.md).
 
 ## Security boundaries
 
@@ -262,7 +265,7 @@ Required signals:
 - Access authentication failures;
 - retention job success and deleted row count.
 
-Logs must not contain addresses, subjects, content, attachments, tokens, or raw provider errors.
+Logs must not contain addresses, subjects, content, templates, template data, rendered output, attachments, tokens, or raw provider errors.
 
 ## Deployment and rollback
 

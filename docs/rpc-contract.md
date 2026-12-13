@@ -57,9 +57,9 @@ export default class FmailWorker extends WorkerEntrypoint<Env> {
 ```
 
 The method accepts `unknown` because validation is authoritative inside FMail.
-Callers should construct the typed `SendEmailRequest` described below. The
-server rejects unknown fields, malformed values, and oversized payloads rather
-than trusting the caller's types.
+Callers should construct the typed `SendEmailInput` described below. The server
+rejects unknown fields, malformed values, and oversized payloads rather than
+trusting the caller's types.
 
 FMail has no named entrypoints. A Service Binding must omit `entrypoint`; do not
 set it to `"default"`.
@@ -159,21 +159,47 @@ interface SendEmailRequest {
   contentType: ContentType;
   attachment?: EmailAttachment;
 }
+
+// Alternative body source. templateData is always required with template,
+// even when the template contains no placeholders.
+interface TemplateSendEmailRequest {
+  idempotencyKey: string;
+  from: string;
+  fromDisplayName?: string;
+  to: string;
+  subject: string;
+  template: string;
+  templateData: Record<string, string>;
+  contentType: ContentType;
+  attachment?: EmailAttachment;
+}
+
+type SendEmailInput = SendEmailRequest | TemplateSendEmailRequest;
 ```
 
-| Field             | Required | Rules                                                                |
-| ----------------- | -------- | -------------------------------------------------------------------- |
-| `idempotencyKey`  | Yes      | 16–128 printable ASCII characters; opaque to FMail.                  |
-| `from`            | Yes      | Valid address; must match `ALLOWED_SENDERS` and a verified identity. |
-| `fromDisplayName` | No       | 1–128 characters; no CR/LF or control characters.                    |
-| `to`              | Yes      | Exactly one valid address in v1.                                     |
-| `subject`         | Yes      | 1–255 characters; no CR/LF or control characters.                    |
-| `content`         | Yes      | Non-empty plain text or HTML according to `contentType`.             |
-| `contentType`     | Yes      | `text/plain` or `text/html`.                                         |
-| `attachment`      | No       | One binary attachment; filename and MIME type are required.          |
+| Field             | Required    | Rules                                                                |
+| ----------------- | ----------- | -------------------------------------------------------------------- |
+| `idempotencyKey`  | Yes         | 16–128 printable ASCII characters; opaque to FMail.                  |
+| `from`            | Yes         | Valid address; must match `ALLOWED_SENDERS` and a verified identity. |
+| `fromDisplayName` | No          | 1–128 characters; no CR/LF or control characters.                    |
+| `to`              | Yes         | Exactly one valid address in v1.                                     |
+| `subject`         | Yes         | 1–255 characters; no CR/LF or control characters.                    |
+| `content`         | Conditional | Non-empty direct body; exactly one body source is required.          |
+| `template`        | Conditional | Literal plain-text or HTML template with `{{key}}` placeholders.     |
+| `templateData`    | Conditional | Flat string-valued object; required with `template`.                 |
+| `contentType`     | Yes         | `text/plain` or `text/html`.                                         |
+| `attachment`      | No          | One binary attachment; filename and MIME type are required.          |
 
 Additional request rules:
 
+- Exactly one body source is required: either `content`, or `template` with
+  `templateData`. Sending neither, both, `template` without `templateData`, or
+  `templateData` without `template` returns `ERROR` with
+  `TEMPLATE_VALIDATION_ERROR`.
+- `templateData` is always required with `template`, even when the template has
+  no placeholders; use `{}` in that case. It is a structured-clone plain object
+  with string values only. Numbers, booleans, `null`, arrays, nested objects,
+  and non-plain objects are rejected.
 - Unknown fields are rejected. Do not send transport metadata, provider names,
   source kinds, or caller identities; FMail sets those itself.
 - Addresses are normalized to lowercase. The sender and recipient are
@@ -186,8 +212,25 @@ Additional request rules:
 - The decoded total size of all text fields plus the attachment must not exceed
   `MAX_MESSAGE_BYTES` (20 MB by default). The attachment alone is also bounded
   by the same limit.
-- `content` is passed through as untrusted content. FMail does not template,
-  evaluate, or rewrite HTML.
+- Placeholders are exactly `{{key}}` with keys matching
+  `[A-Za-z_][A-Za-z0-9_]*`. Missing variables, nested paths, directives, and
+  malformed or unclosed placeholders are rejected before hashing or sending; the
+  rendered body must be non-empty. Unreferenced data properties are allowed.
+- For `text/plain`, values are inserted literally. For `text/html`, only the
+  inserted values are escaped (`&`, `<`, `>`, `"`, `'`); the template markup is
+  not sanitized or rewritten. Escaping is not context-aware sanitization:
+  callers must supply a safe template, validate URL-valued placeholders (for
+  example, require HTTPS), and avoid scripts, CSS, and event-handler contexts.
+- Rendering runs before the canonical request hash, so providers receive only
+  the final normalized body and a template and direct content with the same
+  rendered body are the same idempotent request.
+- Inserted values are not re-scanned for placeholders; a value that contains
+  `{{...}}` is inserted literally.
+- Templates are capped at 10,000 placeholders. Raw template input, the rendered
+  body, and the aggregate message are each bounded by `MAX_MESSAGE_BYTES`.
+  Exceeding any bound returns `ERROR` with `PAYLOAD_TOO_LARGE`.
+- Raw templates, template data, and rendered bodies are excluded from D1 and
+  logs.
 
 ## Result
 
@@ -198,6 +241,7 @@ type SendStatus = "PENDING" | "SENT" | "FAILED" | "UNKNOWN" | "ERROR";
 
 type FmailErrorCode =
   | "VALIDATION_ERROR"
+  | "TEMPLATE_VALIDATION_ERROR"
   | "SENDER_NOT_ALLOWED"
   | "RECIPIENT_NOT_ALLOWED"
   | "RECIPIENT_SYNTAX"
@@ -244,26 +288,27 @@ validation failed before a record could be created.
 
 ### Error codes
 
-| Code                       | Scope     | Meaning                                                  |
-| -------------------------- | --------- | -------------------------------------------------------- |
-| `VALIDATION_ERROR`         | RPC, HTTP | Malformed or missing request fields.                     |
-| `SENDER_NOT_ALLOWED`       | RPC, HTTP | Sender is not in `ALLOWED_SENDERS`.                      |
-| `RECIPIENT_NOT_ALLOWED`    | RPC, HTTP | Recipient is not in the environment allowlist.           |
-| `RECIPIENT_SYNTAX`         | RPC, HTTP | Recipient address is syntactically invalid.              |
-| `MX_LOOKUP_FAILED`         | RPC, HTTP | Recipient domain has no MX record or lookup failed.      |
-| `SUPPRESSION_LOOKUP_ERROR` | RPC, HTTP | Suppression lookup failed; FMail fails closed.           |
-| `SUPPRESSED_RECIPIENT`     | RPC, HTTP | Recipient is on a known provider suppression list.       |
-| `PAYLOAD_TOO_LARGE`        | RPC, HTTP | Decoded message or attachment exceeds the size limit.    |
-| `UNSUPPORTED_MEDIA_TYPE`   | RPC, HTTP | Attachment extension or MIME type is blocked.            |
-| `QUOTA_EXHAUSTED`          | RPC, HTTP | Monthly quota or active broker allocation is exhausted.  |
-| `PROVIDER_REJECTED`        | RPC, HTTP | All active providers definitively rejected the message.  |
-| `PROVIDER_UNAVAILABLE`     | RPC, HTTP | Provider is unavailable or returned an ambiguous result. |
-| `IDEMPOTENCY_CONFLICT`     | RPC, HTTP | Key was reused with a different request hash.            |
-| `ACCESS_UNAUTHORIZED`      | HTTP only | Missing or invalid Cloudflare Access JWT.                |
-| `NOT_FOUND`                | HTTP only | HTTP is disabled or the route does not exist.            |
-| `METHOD_NOT_ALLOWED`       | HTTP only | HTTP method other than `POST`.                           |
-| `CONFIGURATION_ERROR`      | RPC, HTTP | Worker configuration is invalid; no send was attempted.  |
-| `INTERNAL_ERROR`           | RPC, HTTP | Unexpected internal failure.                             |
+| Code                        | Scope     | Meaning                                                                   |
+| --------------------------- | --------- | ------------------------------------------------------------------------- |
+| `VALIDATION_ERROR`          | RPC, HTTP | Malformed or missing request fields.                                      |
+| `TEMPLATE_VALIDATION_ERROR` | RPC, HTTP | Invalid body source, template, or template data; HTTP maps this to `400`. |
+| `SENDER_NOT_ALLOWED`        | RPC, HTTP | Sender is not in `ALLOWED_SENDERS`.                                       |
+| `RECIPIENT_NOT_ALLOWED`     | RPC, HTTP | Recipient is not in the environment allowlist.                            |
+| `RECIPIENT_SYNTAX`          | RPC, HTTP | Recipient address is syntactically invalid.                               |
+| `MX_LOOKUP_FAILED`          | RPC, HTTP | Recipient domain has no MX record or lookup failed.                       |
+| `SUPPRESSION_LOOKUP_ERROR`  | RPC, HTTP | Suppression lookup failed; FMail fails closed.                            |
+| `SUPPRESSED_RECIPIENT`      | RPC, HTTP | Recipient is on a known provider suppression list.                        |
+| `PAYLOAD_TOO_LARGE`         | RPC, HTTP | Decoded message or attachment exceeds the size limit.                     |
+| `UNSUPPORTED_MEDIA_TYPE`    | RPC, HTTP | Attachment extension or MIME type is blocked.                             |
+| `QUOTA_EXHAUSTED`           | RPC, HTTP | Monthly quota or active broker allocation is exhausted.                   |
+| `PROVIDER_REJECTED`         | RPC, HTTP | All active providers definitively rejected the message.                   |
+| `PROVIDER_UNAVAILABLE`      | RPC, HTTP | Provider is unavailable or returned an ambiguous result.                  |
+| `IDEMPOTENCY_CONFLICT`      | RPC, HTTP | Key was reused with a different request hash.                             |
+| `ACCESS_UNAUTHORIZED`       | HTTP only | Missing or invalid Cloudflare Access JWT.                                 |
+| `NOT_FOUND`                 | HTTP only | HTTP is disabled or the route does not exist.                             |
+| `METHOD_NOT_ALLOWED`        | HTTP only | HTTP method other than `POST`.                                            |
+| `CONFIGURATION_ERROR`       | RPC, HTTP | Worker configuration is invalid; no send was attempted.                   |
+| `INTERNAL_ERROR`            | RPC, HTTP | Unexpected internal failure.                                              |
 
 RPC never returns `ACCESS_UNAUTHORIZED`, `NOT_FOUND`, or `METHOD_NOT_ALLOWED`;
 those belong to the HTTP boundary.
@@ -293,7 +338,8 @@ Never inspect or parse error message text for control flow. Use `status`,
 
 - The key is required for every RPC call.
 - The canonical request hash covers sender, recipient, display name, subject,
-  content, content type, and attachment metadata plus digest.
+  final body (direct or rendered), content type, and attachment metadata plus
+  digest.
 - Same key and same hash: returns the existing result with `duplicate: true`; no
   second provider call is made.
 - Same key and different hash: returns `ERROR` with `IDEMPOTENCY_CONFLICT`.
@@ -340,18 +386,24 @@ Do not send class instances, functions, or objects with custom prototypes.
   cannot override the source, broker, or identity through the request body.
 - Input validation, sender and recipient allowlists, MX checks, suppression
   checks, quota, and idempotency are enforced for RPC exactly as for HTTP.
+- Template rendering performs own-property string lookup only. It does not merge
+  context objects, resolve prototype or nested paths, evaluate expressions, load
+  code or modules, or perform filesystem or network access.
 - Never put credentials, tokens, or secrets in the request. FMail does not log
-  request bodies, addresses, subjects, attachments, or raw provider responses.
+  request bodies, templates, template data, rendered output, addresses,
+  subjects, attachments, or raw provider responses.
 - Each environment has its own Worker, D1 database, sender identity, secrets,
   and quota. Do not share bindings across environments.
 
 ## Compatibility and versioning
 
-The contract version is `1.0.0`.
+The contract version is `1.1.0`.
 
+- Version `1.1.0` adds the optional `template`/`templateData` body source. It is
+  additive: existing `content` callers are unchanged.
 - Additive optional fields may be introduced in a backward-compatible way. FMail
   rejects unknown fields, so a caller must not send a field until the target
-  Worker accepts it.
+  Worker accepts it. Deploy the callee Worker before callers use template fields.
 - Removing or renaming a field, changing a status meaning, or changing an error
   code requires a contract version change and coordinated caller migration.
 - The TypeScript types in this document and the entrypoint source are the

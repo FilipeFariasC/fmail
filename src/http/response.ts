@@ -28,6 +28,8 @@ export function jsonError(status: number, code: FmailErrorCode, requestId: strin
 
 function statusFor(code: FmailErrorCode): number {
   switch (code) {
+    case "TEMPLATE_VALIDATION_ERROR":
+      return 400;
     case "ACCESS_UNAUTHORIZED":
       return 401;
     case "SENDER_NOT_ALLOWED":

@@ -14,6 +14,7 @@ import {
   SequentialIds,
   serviceConfig,
   validInput,
+  validTemplateInput,
 } from "./helpers";
 
 const hashKey = "test-address-hash-key-change-me-123456";
@@ -186,6 +187,206 @@ describe("EmailService", () => {
     expect(aws.sendCount).toBe(1);
     expect(mx.lookupCount).toBe(1);
     expect(aws.suppressionCount).toBe(1);
+  });
+
+  it("renders a template before provider delivery", async () => {
+    const aws = new FakeProvider("aws-ses", {
+      kind: "accepted",
+      messageId: "aws-message",
+    });
+    const cloudflare = new FakeProvider("cloudflare-email", {
+      kind: "accepted",
+      messageId: "cloudflare-message",
+    });
+    const { service } = buildService(aws, cloudflare);
+
+    const result = await service.send(
+      validTemplateInput({
+        template: "Olá, {{nome}} / {{nome}}",
+        templateData: { nome: "Ada" },
+        contentType: "text/plain",
+      }),
+      { kind: "internal", identityHmac: null },
+    );
+
+    expect(result.status).toBe("SENT");
+    expect(aws.sendCount).toBe(1);
+    expect(aws.sentEmails[0]?.content).toBe("Olá, Ada / Ada");
+  });
+
+  it("escapes template values before HTML provider delivery", async () => {
+    const aws = new FakeProvider("aws-ses", {
+      kind: "accepted",
+      messageId: "aws-message",
+    });
+    const cloudflare = new FakeProvider("cloudflare-email", {
+      kind: "accepted",
+      messageId: "cloudflare-message",
+    });
+    const { service } = buildService(aws, cloudflare);
+
+    const result = await service.send(
+      validTemplateInput({
+        template: "<p>{{value}}</p>",
+        templateData: { value: `<&>"'` },
+      }),
+      { kind: "internal", identityHmac: null },
+    );
+
+    expect(result.status).toBe("SENT");
+    expect(aws.sentEmails[0]?.content).toBe("<p>&lt;&amp;&gt;&quot;&#39;</p>");
+  });
+
+  it("treats a template and equivalent direct content as the same request", async () => {
+    const aws = new FakeProvider("aws-ses", {
+      kind: "accepted",
+      messageId: "aws-message",
+    });
+    const cloudflare = new FakeProvider("cloudflare-email", {
+      kind: "accepted",
+      messageId: "cloudflare-message",
+    });
+    const mx = new FakeMxResolver(true);
+    const { service } = buildService(aws, cloudflare, { mx });
+
+    const first = await service.send(
+      validInput({ content: "Hello world", contentType: "text/plain" }),
+      { kind: "internal", identityHmac: null },
+    );
+    const second = await service.send(
+      validTemplateInput({
+        template: "Hello {{name}}",
+        templateData: { name: "world" },
+        contentType: "text/plain",
+      }),
+      { kind: "internal", identityHmac: null },
+    );
+
+    expect(first.status).toBe("SENT");
+    expect(second.status).toBe("SENT");
+    expect(second.duplicate).toBe(true);
+    expect(second.sendId).toBe(first.sendId);
+    expect(aws.sendCount).toBe(1);
+    expect(mx.lookupCount).toBe(1);
+  });
+
+  it("rejects the same idempotency key when template data changes the body", async () => {
+    const aws = new FakeProvider("aws-ses", {
+      kind: "accepted",
+      messageId: "aws-message",
+    });
+    const cloudflare = new FakeProvider("cloudflare-email", {
+      kind: "accepted",
+      messageId: "cloudflare-message",
+    });
+    const { service } = buildService(aws, cloudflare);
+
+    await service.send(
+      validTemplateInput({
+        template: "Hello {{name}}",
+        templateData: { name: "Ada" },
+        contentType: "text/plain",
+      }),
+      { kind: "internal", identityHmac: null },
+    );
+    const conflict = await service.send(
+      validTemplateInput({
+        template: "Hello {{name}}",
+        templateData: { name: "Bob" },
+        contentType: "text/plain",
+      }),
+      { kind: "internal", identityHmac: null },
+    );
+
+    expect(conflict.status).toBe("ERROR");
+    expect(conflict.errorCode).toBe("IDEMPOTENCY_CONFLICT");
+    expect(aws.sendCount).toBe(1);
+  });
+
+  it("fails template validation before any record, MX, or provider call", async () => {
+    const aws = new FakeProvider("aws-ses", {
+      kind: "accepted",
+      messageId: "aws-message",
+    });
+    const cloudflare = new FakeProvider("cloudflare-email", {
+      kind: "accepted",
+      messageId: "cloudflare-message",
+    });
+    const mx = new FakeMxResolver(true);
+    const { service, repository } = buildService(aws, cloudflare, { mx });
+    const input = validTemplateInput({ template: "Hello {{missing}}" });
+
+    const result = await service.send(input, {
+      kind: "internal",
+      identityHmac: null,
+    });
+
+    expect(result.status).toBe("ERROR");
+    expect(result.errorCode).toBe("TEMPLATE_VALIDATION_ERROR");
+    expect(result.sendId).toBeNull();
+    expect(aws.sendCount).toBe(0);
+    expect(mx.lookupCount).toBe(0);
+
+    const record = await repository.findByIdempotencyKey(
+      await new Hasher(hashKey).hmac(input.idempotencyKey),
+    );
+    expect(record).toBeNull();
+  });
+
+  it("does not log or persist template content or rendered values", async () => {
+    const spies = (["log", "warn", "error"] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => undefined),
+    );
+    const aws = new FakeProvider("aws-ses", {
+      kind: "accepted",
+      messageId: "aws-message",
+    });
+    const cloudflare = new FakeProvider("cloudflare-email", {
+      kind: "accepted",
+      messageId: "cloudflare-message",
+    });
+    const { service } = buildService(aws, cloudflare);
+    const input = validTemplateInput({
+      idempotencyKey: "canary-template-idempotency-key-123456",
+      subject: "canary-template-subject",
+      template: "canary-template-value {{name}}",
+      templateData: { name: "canary-data-value" },
+      contentType: "text/plain",
+    });
+
+    await service.send(input, { kind: "internal", identityHmac: null });
+    await service.send(
+      validTemplateInput({
+        idempotencyKey: "canary-template-failure-key-123456",
+        subject: "canary-template-failure-subject",
+        template: "canary-template-failure {{missing}}",
+        templateData: { name: "canary-data-failure" },
+        contentType: "text/plain",
+      }),
+      { kind: "internal", identityHmac: null },
+    );
+
+    const logged = spies
+      .flatMap((spy) => spy.mock.calls)
+      .map((args) => args.map((argument) => JSON.stringify(argument)).join(" "))
+      .join(" ");
+    const rows = await env.DB.prepare("SELECT * FROM send_requests").all();
+    const attempts = await env.DB.prepare("SELECT * FROM provider_attempts").all();
+    const persisted = JSON.stringify([rows.results, attempts.results]);
+
+    for (const canary of [
+      "canary-template-idempotency-key-123456",
+      "canary-template-subject",
+      "canary-template-value",
+      "canary-data-value",
+      "canary-template-failure-key-123456",
+      "canary-template-failure-subject",
+      "canary-template-failure",
+      "canary-data-failure",
+    ]) {
+      expect(logged).not.toContain(canary);
+      expect(persisted).not.toContain(canary);
+    }
   });
 
   it("rejects a sender outside the configured allowlist before DNS or suppression", async () => {

@@ -12,6 +12,7 @@ export type AttemptStatus = "ACCEPTED" | "REJECTED" | "AMBIGUOUS";
 
 export type FmailErrorCode =
   | "VALIDATION_ERROR"
+  | "TEMPLATE_VALIDATION_ERROR"
   | "SENDER_NOT_ALLOWED"
   | "RECIPIENT_NOT_ALLOWED"
   | "RECIPIENT_SYNTAX"
@@ -46,6 +47,15 @@ export interface SendEmailRequest {
   contentType: ContentType;
   attachment?: EmailAttachment;
 }
+
+// Alternative body source. `templateData` is always required with a template,
+// even when the template contains no placeholders.
+export interface TemplateSendEmailRequest extends Omit<SendEmailRequest, "content"> {
+  template: string;
+  templateData: Record<string, string>;
+}
+
+export type SendEmailInput = SendEmailRequest | TemplateSendEmailRequest;
 
 export interface NormalizedEmail extends SendEmailRequest {
   fromDomain: string;

@@ -53,16 +53,23 @@ Staging has no application-level recipient allowlist (`ALLOWED_RECIPIENTS` empty
 
 The fields below are shared by RPC and HTTP. The shared contract is in [`docs/api-contract.md`](docs/api-contract.md); the Service Binding RPC contract is in [`docs/rpc-contract.md`](docs/rpc-contract.md).
 
-| Field             | Required | Description                                 |
-| ----------------- | -------- | ------------------------------------------- |
-| `idempotencyKey`  | Yes      | Opaque key used to prevent duplicate sends. |
-| `from`            | Yes      | Allowed and verified sender address.        |
-| `fromDisplayName` | No       | Display name shown in the email.            |
-| `to`              | Yes      | One recipient in the initial scope.         |
-| `subject`         | Yes      | Email subject.                              |
-| `content`         | Yes      | Plain-text or HTML body.                    |
-| `contentType`     | Yes      | `text/plain` or `text/html`.                |
-| `attachment`      | No       | One bounded binary attachment.              |
+| Field             | Required    | Description                                 |
+| ----------------- | ----------- | ------------------------------------------- |
+| `idempotencyKey`  | Yes         | Opaque key used to prevent duplicate sends. |
+| `from`            | Yes         | Allowed and verified sender address.        |
+| `fromDisplayName` | No          | Display name shown in the email.            |
+| `to`              | Yes         | One recipient in the initial scope.         |
+| `subject`         | Yes         | Email subject.                              |
+| `content`         | Conditional | Plain-text or HTML body; one body source.   |
+| `template`        | Conditional | Literal template with `{{key}}` variables.  |
+| `templateData`    | Conditional | Flat string object; required with template. |
+| `contentType`     | Yes         | `text/plain` or `text/html`.                |
+| `attachment`      | No          | One bounded binary attachment.              |
+
+Send exactly one body source: either `content`, or `template` together with
+`templateData`. For HTTP, `templateData` is a text part containing a JSON
+object. Missing variables, nested paths, directives, and malformed placeholders
+are rejected before hashing or sending.
 
 The maximum decoded message size, including the attachment, is **20 MB** (`20_000_000` bytes). AWS SES has its own 10 MB limit; larger messages may be rejected by SES and fall through to Cloudflare when it is enabled.
 
@@ -73,6 +80,7 @@ The maximum decoded message size, including the attachment, is **20 MB** (`20_00
 - MX lookup for the recipient domain.
 - Known provider suppression-list checks.
 - Rejection of CR/LF header injection, unsafe filenames, and dangerous MIME types.
+- Exactly one body source; template placeholders must resolve, and inserted HTML values are escaped.
 - Total and per-attachment size limits.
 - Sender restricted to configured identities.
 
@@ -148,12 +156,18 @@ Lawful basis, international transfers, provider retention, backups, and data-sub
 ## Example HTML template
 
 The generic model in `templates/template.html.example` is a static example with `{{...}}`
-variables; FMail does not evaluate or render them. To generate
-`templates/template.min.html.example`, run
+variables. FMail can render it when its content is sent as `template`, with a
+matching `templateData` object. The file is not read automatically at runtime.
+To generate `templates/template.min.html.example`, run
 `yarn run minify:html -- templates/template.html.example templates/template.min.html.example`.
 `yarn run check:html-template` verifies that the minified version is synchronized with its source
-and is included in `yarn run check`. HTML-escape text values and validate the link as an HTTPS URL
-before replacing variables.
+and is included in `yarn run check`.
+
+For `text/html`, FMail HTML-escapes only the substituted values; it does not
+sanitize the template. Supply a template you trust, validate URL values such as
+`{{link}}` (for example, require HTTPS), and do not place variables in scripts,
+CSS, or event handlers and assume they are safe. For `text/plain`, values are
+inserted literally.
 
 ## Local development
 

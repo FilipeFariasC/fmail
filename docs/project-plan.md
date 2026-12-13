@@ -6,7 +6,7 @@ Initial implementation complete. This document records the approved scope and th
 
 ## Verification evidence
 
-- `yarn run check` passes: TypeScript, ESLint, Prettier, and 80 offline tests.
+- `yarn run check` passes: TypeScript, ESLint, Prettier, and the offline Vitest suite.
 - `wrangler deploy --dry-run` builds the Worker and resolves the D1 and `send_email` bindings.
 - Tests use local D1, fake providers, and a fake MX resolver; no live provider calls.
 
@@ -16,7 +16,9 @@ Build FMail: a small Cloudflare Worker that sends one email per request through 
 
 ## Non-goals
 
-- Campaigns, marketing automation, templates, scheduling, or bulk delivery.
+- Campaigns, marketing automation, scheduling, or bulk delivery.
+- Named or stored templates, conditionals, loops, partials, and nested paths.
+  Flat literal `{{key}}` substitution is supported.
 - Inbound email routing or post-send bounce ingestion.
 - A user interface.
 - A general-purpose SMTP relay.
@@ -60,6 +62,7 @@ Build FMail: a small Cloudflare Worker that sends one email per request through 
 14. GitLab is the primary remote and GitHub is the mirror; both are configured.
 15. Staging and production use separate Workers, D1 databases, sender identities, secrets, API tokens, and quotas.
 16. Each environment may reference its own optional SES configuration set.
+17. Templates are literal request bodies with flat `{{key}}` substitution, string-only data, and escape-only HTML values. Rendering is deterministic, runs before idempotency hashing, and does not support conditionals, loops, partials, nested paths, or sanitization.
 
 ## Acceptance criteria
 
@@ -89,6 +92,7 @@ Build FMail: a small Cloudflare Worker that sends one email per request through 
 | AC-22 | `AWS_SES_REGION` is read from the Cloudflare environment.                          | Config test           |
 | AC-23 | HTTP is disabled by default and rejects unauthenticated requests when enabled.     | Integration           |
 | AC-24 | 20 MB total and per-attachment limits are enforced.                                | Unit/integration      |
+| AC-25 | Exactly one body source is accepted; templates render before hashing and sending.  | Unit/integration      |
 
 ## Architecture summary
 

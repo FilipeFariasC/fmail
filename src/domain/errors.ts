@@ -51,6 +51,7 @@ export class SuppressionLookupError extends Error {
 
 const SAFE_MESSAGES: Record<FmailErrorCode, string> = {
   VALIDATION_ERROR: "The request is invalid.",
+  TEMPLATE_VALIDATION_ERROR: "The template or template data is invalid.",
   SENDER_NOT_ALLOWED: "The sender is not allowed.",
   RECIPIENT_NOT_ALLOWED: "The recipient is not allowed.",
   RECIPIENT_SYNTAX: "The recipient address is invalid.",

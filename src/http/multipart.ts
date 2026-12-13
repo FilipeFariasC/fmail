@@ -33,7 +33,14 @@ export async function parseMultipartSend(
   const from = requiredString(form, "from");
   const to = requiredString(form, "to");
   const subject = requiredString(form, "subject");
-  const content = requiredString(form, "content");
+  const content = optionalString(form, "content");
+  const template = optionalString(form, "template");
+  const templateData = parseTemplateData(form);
+  // Preserve the pre-template HTTP behavior for an empty direct body part.
+  // When another body source is present, the domain reports the conflict.
+  if (content === "" && template === undefined && templateData === undefined) {
+    throw new HttpError(400, "VALIDATION_ERROR", "Invalid multipart field: content.");
+  }
   const contentTypeValue = requiredString(form, "contentType");
   const fromDisplayName = optionalString(form, "fromDisplayName");
   const attachment = await parseAttachment(form, maxBytes);
@@ -43,8 +50,10 @@ export async function parseMultipartSend(
     from,
     to,
     subject,
-    content,
     contentType: contentTypeValue,
+    ...(content === undefined ? {} : { content }),
+    ...(template === undefined ? {} : { template }),
+    ...(templateData === undefined ? {} : { templateData }),
     ...(fromDisplayName === undefined ? {} : { fromDisplayName }),
     ...(attachment === undefined ? {} : { attachment }),
   };
@@ -126,4 +135,32 @@ function optionalString(form: FormData, name: string): string | undefined {
     throw new HttpError(400, "VALIDATION_ERROR", `Invalid multipart field: ${name}.`);
   }
   return value;
+}
+
+// Template data travels as a JSON text part, never as an uploaded file. The
+// domain schema still validates that every value is a string.
+function parseTemplateData(form: FormData): Record<string, unknown> | undefined {
+  const value = form.get("templateData");
+  if (value === null) {
+    return undefined;
+  }
+  if (typeof value !== "string") {
+    throw new HttpError(
+      400,
+      "TEMPLATE_VALIDATION_ERROR",
+      "Template data must be a text field containing JSON.",
+    );
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new HttpError(400, "TEMPLATE_VALIDATION_ERROR", "Template data must be valid JSON.");
+  }
+
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new HttpError(400, "TEMPLATE_VALIDATION_ERROR", "Template data must be a JSON object.");
+  }
+  return parsed as Record<string, unknown>;
 }

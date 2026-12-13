@@ -6,6 +6,7 @@ import type {
   NormalizedEmail,
   ProviderResult,
   SendEmailRequest,
+  TemplateSendEmailRequest,
 } from "../src/domain/types";
 import type { MxResolver } from "../src/mx/resolver";
 import type { EmailProvider } from "../src/providers/types";
@@ -46,6 +47,21 @@ export function validInput(overrides: Partial<SendEmailRequest> = {}): SendEmail
   };
 }
 
+export function validTemplateInput(
+  overrides: Partial<TemplateSendEmailRequest> = {},
+): TemplateSendEmailRequest {
+  return {
+    idempotencyKey: "idempotency-key-123456",
+    from: "sender@example.com",
+    to: "recipient@example.net",
+    subject: "Hello",
+    template: "<p>Hello {{name}}</p>",
+    templateData: { name: "world" },
+    contentType: "text/html",
+    ...overrides,
+  };
+}
+
 export function normalizedInput(overrides: Partial<NormalizedEmail> = {}): NormalizedEmail {
   return {
     ...validInput(),
@@ -59,6 +75,7 @@ export class FakeProvider implements EmailProvider {
   sendCount = 0;
   suppressionCount = 0;
   readonly sentRecipients: string[] = [];
+  readonly sentEmails: NormalizedEmail[] = [];
 
   constructor(
     readonly broker: Broker,
@@ -69,6 +86,7 @@ export class FakeProvider implements EmailProvider {
   async send(email: NormalizedEmail): Promise<ProviderResult> {
     this.sendCount += 1;
     this.sentRecipients.push(email.to);
+    this.sentEmails.push(email);
     return typeof this.result === "function" ? this.result() : this.result;
   }
 

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FMail HTTP API
-  version: 1.0.0
+  version: 1.1.0
   description: |
     Optional HTTP interface for FMail. It is disabled by default in every
     deployed profile; enable it per environment with Cloudflare Access
@@ -9,6 +9,13 @@ info:
     bypass. The endpoint requires rate limiting and bounded multipart parsing.
     The canonical interface is the Service Binding RPC contract; this document
     mirrors the same send fields for HTTP clients.
+
+    The body source is exactly one of `content`, or `template` plus
+    `templateData`. Templates support flat `{{key}}` placeholders only and are
+    capped at 10,000 placeholders. When `contentType` is `text/html`,
+    substituted values are HTML-escaped; the template markup itself is not
+    sanitized or rewritten. Callers own template safety, including URL schemes
+    and placeholder placement in scripts, CSS, or event handlers.
 
     Maximum decoded message size, including the attachment, is 20 MB. At most
     one attachment is accepted. Only one recipient is accepted in v1.
@@ -33,7 +40,9 @@ paths:
 
         The idempotencyKey field is required. Reusing a key with the same request
         returns the existing result and never resends. Reusing a key with a
-        different request returns 409.
+        different request returns 409. Template requests are hashed after
+        rendering, so a template and direct content with the same final body are
+        the same request.
       tags:
         - Email
       requestBody:
@@ -48,7 +57,6 @@ paths:
                 - from
                 - to
                 - subject
-                - content
                 - contentType
               properties:
                 idempotencyKey:
@@ -77,7 +85,25 @@ paths:
                 content:
                   type: string
                   minLength: 1
-                  description: Plain-text or HTML body according to contentType.
+                  description: |
+                    Direct body. Provide exactly one body source: either content,
+                    or template with templateData.
+                template:
+                  type: string
+                  minLength: 1
+                  description: |
+                    Literal plain-text or HTML template. Only flat {{key}}
+                    placeholders with keys matching [A-Za-z_][A-Za-z0-9_]* are
+                    supported. Missing variables, nested paths, directives, and
+                    malformed placeholders are rejected.
+                templateData:
+                  type: string
+                  description: |
+                    JSON object with flat string values. Required whenever
+                    template is present, even when the template has no
+                    placeholders; use {} for a placeholder-free template.
+                    Unreferenced keys are allowed. The JSON text part is parsed
+                    as an object, not uploaded as a file.
                 contentType:
                   type: string
                   enum:
@@ -90,6 +116,21 @@ paths:
                     Optional single binary attachment. The multipart part must
                     include a safe filename and a supported MIME type. The total
                     decoded message and the attachment are each limited to 20 MB.
+              oneOf:
+                - required:
+                    - content
+                  not:
+                    anyOf:
+                      - required:
+                          - template
+                      - required:
+                          - templateData
+                - required:
+                    - template
+                    - templateData
+                  not:
+                    required:
+                      - content
       responses:
         "200":
           description: Email accepted by a provider.
@@ -104,7 +145,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/SendResult"
         "400":
-          description: Malformed multipart request or missing required field.
+          description: |
+            Malformed multipart request, missing required field, invalid body
+            source combination, or template validation/rendering failure.
           content:
             application/json:
               schema:
@@ -196,6 +239,7 @@ components:
       type: string
       enum:
         - VALIDATION_ERROR
+        - TEMPLATE_VALIDATION_ERROR
         - SENDER_NOT_ALLOWED
         - RECIPIENT_NOT_ALLOWED
         - RECIPIENT_SYNTAX

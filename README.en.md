@@ -198,7 +198,7 @@ mise run dev
 - For local variables, create `.dev.vars` from [`.env.example`](.env.example). `.dev.vars` is gitignored.
 - For local staging HTTP, create `.dev.vars.staging`, run `mise run db-migrate-staging-local` and `mise run dev-staging`, then send a request without an Access JWT. Cloud staging still requires Access; see [`docs/deployment.md`](docs/deployment.md#local-http-against-staging).
 
-Tests run offline with local D1, fake providers, and a fake MX resolver. No default test calls AWS, Cloudflare, or external DNS. The GitLab CI `verify` job runs `yarn install --immutable` and `yarn run check`.
+Tests run offline with local D1, fake providers, and a fake MX resolver. No default test calls AWS, Cloudflare, or external DNS. The GitLab CI `verify` job runs `yarn install --immutable` and `yarn run check`; the `bundle` job adds a credential-free `wrangler deploy --dry-run` for both profiles.
 
 ## Configuration
 
@@ -231,13 +231,15 @@ Secrets/sensitive configuration: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `
 3. Set each environment's secrets with `wrangler secret put --env <staging|production>`.
 4. Apply migrations: `mise run db-migrate-staging` and `mise run db-migrate-production`.
 5. Validate builds: `mise run dry-run-staging` and `mise run dry-run-production`.
-6. Publish staging first: `mise run deploy-staging`.
-7. Verify a controlled send, then publish production: `mise run deploy-production`.
+6. Publish staging first: `mise run deploy-staging`, or run the manual `deploy:staging` job in GitLab.
+7. Verify a controlled send, then publish production: `mise run deploy-production`, or run the manual `deploy:production` job.
 8. Verify Access, D1, quota, providers, and `UNKNOWN` results.
+
+The GitLab deploy jobs are manual, restricted to the default branch, and serialized per environment. They read the real Wrangler config from protected File-type variables and never run migrations; see [`docs/operations.md`](docs/operations.md#gitlab-release-pipeline) for the variables, environment protection, and preflight checks.
 
 ## Version control
 
-The project uses GitLab as the source of truth and GitHub as a mirror, with `origin` configured to push to both. The current implementation must be reviewed and integrated through the GitLab Flow; there is no automatic deployment.
+The project uses GitLab as the source of truth and GitHub as a mirror, with `origin` configured to push to both. The current implementation must be reviewed and integrated through the GitLab Flow; there is no automatic deployment, and production deploys require a manual job plus environment approval.
 
 ## Documentation
 

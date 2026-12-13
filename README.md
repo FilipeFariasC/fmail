@@ -197,7 +197,7 @@ mise run dev
 - Para variáveis locais, crie `.dev.vars` a partir de [`.env.example`](.env.example). `.dev.vars` é ignorado pelo Git.
 - Para HTTP local no staging, crie `.dev.vars.staging`, execute `mise run db-migrate-staging-local` e `mise run dev-staging`, e envie a requisição sem JWT do Access. O staging na nuvem continua exigindo Access; veja [`docs/deployment.md`](docs/deployment.md#local-http-against-staging).
 
-Os testes executam offline, com D1 local, provedores falsos e resolvedor MX falso. Nenhum teste padrão chama AWS, Cloudflare ou DNS externo. O job `verify` do GitLab CI executa `yarn install --immutable` e `yarn run check`.
+Os testes executam offline, com D1 local, provedores falsos e resolvedor MX falso. Nenhum teste padrão chama AWS, Cloudflare ou DNS externo. O job `verify` do GitLab CI executa `yarn install --immutable` e `yarn run check`; o job `bundle` acrescenta um `wrangler deploy --dry-run` sem credenciais para os dois perfis.
 
 ## Configuração
 
@@ -230,13 +230,15 @@ Segredos/configuração sensível: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
 3. Configure os segredos de cada ambiente com `wrangler secret put --env <staging|production>`.
 4. Aplique as migrações: `mise run db-migrate-staging` e `mise run db-migrate-production`.
 5. Valide o build: `mise run dry-run-staging` e `mise run dry-run-production`.
-6. Publique primeiro em staging: `mise run deploy-staging`.
-7. Verifique o envio controlado e só então publique produção: `mise run deploy-production`.
+6. Publique primeiro em staging: `mise run deploy-staging` ou execute o job manual `deploy:staging` no GitLab.
+7. Verifique o envio controlado e só então publique produção: `mise run deploy-production` ou execute o job manual `deploy:production`.
 8. Verifique Access, D1, cota, provedores e `UNKNOWN`.
+
+Os jobs de deploy do GitLab são manuais, restritos à branch padrão e serializados por ambiente. Eles leem a configuração real do Wrangler de variáveis protegidas do tipo File e nunca executam migrações; consulte [`docs/operations.md`](docs/operations.md#gitlab-release-pipeline) para as variáveis, a proteção de ambientes e as verificações prévias.
 
 ## Versionamento
 
-O projeto usa GitLab como fonte de verdade e GitHub como espelho, com `origin` configurado para push nos dois destinos. A implementação atual deve ser revisada e integrada conforme o fluxo GitLab Flow; não há deploy automático.
+O projeto usa GitLab como fonte de verdade e GitHub como espelho, com `origin` configurado para push nos dois destinos. A implementação atual deve ser revisada e integrada conforme o fluxo GitLab Flow; não há deploy automático, e o deploy de produção exige um job manual e aprovação do ambiente.
 
 ## Documentação
 

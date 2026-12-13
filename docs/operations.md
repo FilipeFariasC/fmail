@@ -235,11 +235,43 @@ Before the first deploy, copy `wrangler.jsonc.example` to `wrangler.jsonc` and f
    ```
 8. Verify quota, provider, and error signals.
 
-The GitLab `verify` job runs `yarn install --immutable` and `yarn run check`. Staging and production Workers are deployed; no production send has been validated.
+### GitLab release pipeline
+
+`.gitlab-ci.yml` keeps the `verify` job and adds a build validation stage and two manual deploy jobs.
+
+| Job                 | Stage    | Trigger                     | What it does                                                                                     |
+| ------------------- | -------- | --------------------------- | ------------------------------------------------------------------------------------------------ |
+| `bundle`            | `build`  | Every pipeline              | Dry-run bundles staging and production from `wrangler.jsonc.example`, stores `dist/` + checksums |
+| `deploy:staging`    | `deploy` | Manual, default branch only | Re-runs the staging dry run with the real config, then deploys staging                           |
+| `deploy:production` | `deploy` | Manual, default branch only | Re-runs the production dry run with the real config, then deploys production                     |
+
+The build job needs no Cloudflare credentials and uploads nothing, so merge requests get the same validation as the default branch. Deploy jobs run after the test, secret-detection, and build stages, are serialized per environment with `resource_group`, and appear in GitLab Environments. The pipeline never runs D1 migrations; apply them manually first so schema changes stay a separate, reversible action.
+
+The real `wrangler.jsonc` stays untracked because it holds the D1 IDs, so each deploy reads a File-type CI/CD variable. Before the first pipeline deploy, add these variables in **Settings > CI/CD > Variables**:
+
+| Variable                     | Type     | Protected | Masked | Value                                                                                       |
+| ---------------------------- | -------- | --------- | ------ | ------------------------------------------------------------------------------------------- |
+| `CLOUDFLARE_API_TOKEN`       | Variable | yes       | yes    | Account-owned API token scoped to Workers Scripts:Edit; no permissions the job does not use |
+| `CLOUDFLARE_ACCOUNT_ID`      | Variable | yes       | no     | Cloudflare account ID                                                                       |
+| `WRANGLER_CONFIG_STAGING`    | File     | yes       | no     | Full `wrangler.jsonc` with the real staging D1 ID                                           |
+| `WRANGLER_CONFIG_PRODUCTION` | File     | yes       | no     | Full `wrangler.jsonc` with the real production D1 ID                                        |
+
+The config files contain only non-secret IDs and variables; Worker secrets stay in Cloudflare. The pipeline sets `WRANGLER_SEND_METRICS=false` for every job. Use a dedicated CI token instead of the Worker's `CLOUDFLARE_API_TOKEN` secret: the Worker needs only Email Sending Read for suppression lookups, while deployment needs Workers Scripts:Edit. `CLOUDFLARE_ACCOUNT_ID` is also used as a Worker secret when Cloudflare Email Service is enabled; the CI variable is a separate scope that can hold the same value.
+
+Wrangler only warns and falls back to the top-level profile when `--env` does not match a config block. That fallback would deploy the `fmail` Worker with the local placeholder database, so each deploy job first runs a dry run and refuses to continue unless `env.DB` (`fmail-staging` or `fmail-production`) and `env.EMAIL` resolve. The same check rejects a staging config passed to the production job.
+
+GitLab settings the repository cannot enforce:
+
+1. Protect the `staging` and `production` environments and, where your GitLab tier supports it, require at least one approval for `production` (**Settings > CI/CD > Protected environments**).
+2. Keep **Prevent outdated deployment jobs** enabled so an older pipeline cannot overwrite a newer deployment. This also means re-running an old deploy job is not the primary rollback path.
+3. Use a runner with network access to `api.cloudflare.com`; never place credentials on the runner.
+
+Pipeline observability: the `bundle` log lists the resolved bindings, the artifact keeps both bundles and `SHA256SUMS` for one week, GitLab Environments records who deployed which commit, and Wrangler prints the deployed version ID. Post-deploy verification remains the checklist in [`deployment.md`](deployment.md#9-verification-checklist). Staging and production Workers are deployed; no production send has been validated.
 
 ## Rollback
 
-- Worker rollback: redeploy the previous version.
+- Worker rollback: use `wrangler rollback --env <profile> <version-id> --message "<reason>"`, then verify a controlled send. Re-running an older deploy job may be blocked by **Prevent outdated deployment jobs**.
+- Pipeline rollback: the pipeline does not roll back schema or data; it only replaces the Worker script.
 - Provider rollback: disable the provider through environment configuration.
 - Schema rollback: apply a compensating migration; do not edit applied migrations.
 - Data rollback: restore only from a verified backup with approval.

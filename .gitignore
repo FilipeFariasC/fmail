@@ -166,8 +166,9 @@ vite.config.ts.timestamp-*
 # Copy wrangler.jsonc.example to wrangler.jsonc before running Wrangler.
 wrangler.jsonc
 wrangler.json
-# Parseable copy generated from wrangler.jsonc.example for Vitest.
+# Parseable copies generated from wrangler.jsonc.example for Vitest and CI.
 .wrangler.test.jsonc
+.wrangler.build.jsonc
 
 templates/*
 !templates/.gitkeep

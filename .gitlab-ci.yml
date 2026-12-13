@@ -8,6 +8,13 @@
 stages:
   - test
   - secret-detection
+  - build
+  - deploy
+
+# Wrangler sends usage metrics by default; keep CI telemetry-free like Yarn.
+variables:
+  WRANGLER_SEND_METRICS: "false"
+
 sast:
   stage: test
 verify:
@@ -18,6 +25,111 @@ verify:
     - corepack enable
     - yarn install --immutable
     - yarn run check
+
+# Bundles both profiles from the committed example config. This is a dry run:
+# it needs no Cloudflare credentials and uploads nothing, so merge requests get
+# the same build validation as the default branch.
+bundle:
+  stage: build
+  image: node:24.24.0
+  interruptible: true
+  script:
+    - corepack enable
+    - yarn install --immutable
+    # Wrangler infers the config format from the file extension, so the tracked
+    # example is copied to a parseable path first, as vitest.config.ts does.
+    - cp wrangler.jsonc.example .wrangler.build.jsonc
+    - yarn wrangler deploy --dry-run --env staging --config .wrangler.build.jsonc --outdir dist/staging
+    - yarn wrangler deploy --dry-run --env production --config .wrangler.build.jsonc --outdir dist/production
+    - cd dist && sha256sum staging/index.js production/index.js > SHA256SUMS
+  artifacts:
+    name: "fmail-bundle-$CI_COMMIT_SHORT_SHA"
+    paths:
+      - dist/
+    expire_in: 1 week
+
+# Manual deploys run only from the default branch. The real Wrangler config is
+# a protected File-type CI/CD variable because wrangler.jsonc is intentionally
+# untracked (it holds real D1 IDs). Protect the `staging` and `production`
+# environments in GitLab and require approvals for production. Migrations stay
+# manual and run before this job; see docs/operations.md.
+deploy:staging:
+  stage: deploy
+  image: node:24.24.0
+  resource_group: fmail-staging
+  environment:
+    name: staging
+  rules:
+    - if: "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"
+      when: manual
+  timeout: 15 minutes
+  script:
+    - corepack enable
+    - yarn install --immutable
+    - |
+      set -eu
+      : "${CLOUDFLARE_API_TOKEN:?set CLOUDFLARE_API_TOKEN as a masked, protected CI/CD variable}"
+      : "${CLOUDFLARE_ACCOUNT_ID:?set CLOUDFLARE_ACCOUNT_ID as a protected CI/CD variable}"
+      if [ ! -f "${WRANGLER_CONFIG_STAGING:-}" ]; then
+        echo "WRANGLER_CONFIG_STAGING must be a File-type CI/CD variable with the real wrangler.jsonc." >&2
+        exit 1
+      fi
+      install -m 600 "$WRANGLER_CONFIG_STAGING" wrangler.jsonc
+      unset WRANGLER_CONFIG_STAGING
+      # Wrangler only warns and falls back to the top-level profile when --env
+      # does not match a config block, which would deploy the wrong Worker and
+      # database. Fail closed unless the staging bindings actually resolve.
+      yarn wrangler deploy --dry-run --env staging > /tmp/preflight-staging.log 2>&1 || {
+        cat /tmp/preflight-staging.log
+        exit 1
+      }
+      if ! grep -Eq 'env\.DB \(fmail-staging\)' /tmp/preflight-staging.log ||
+         ! grep -Eq 'env\.EMAIL \(' /tmp/preflight-staging.log; then
+        cat /tmp/preflight-staging.log
+        echo "Refusing to deploy: the staging profile did not resolve env.DB (fmail-staging) and env.EMAIL." >&2
+        exit 1
+      fi
+      grep -E 'env\.(DB|EMAIL) ' /tmp/preflight-staging.log
+      yarn wrangler deploy --env staging
+
+deploy:production:
+  stage: deploy
+  image: node:24.24.0
+  resource_group: fmail-production
+  environment:
+    name: production
+  rules:
+    - if: "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"
+      when: manual
+  timeout: 15 minutes
+  script:
+    - corepack enable
+    - yarn install --immutable
+    - |
+      set -eu
+      : "${CLOUDFLARE_API_TOKEN:?set CLOUDFLARE_API_TOKEN as a masked, protected CI/CD variable}"
+      : "${CLOUDFLARE_ACCOUNT_ID:?set CLOUDFLARE_ACCOUNT_ID as a protected CI/CD variable}"
+      if [ ! -f "${WRANGLER_CONFIG_PRODUCTION:-}" ]; then
+        echo "WRANGLER_CONFIG_PRODUCTION must be a File-type CI/CD variable with the real wrangler.jsonc." >&2
+        exit 1
+      fi
+      install -m 600 "$WRANGLER_CONFIG_PRODUCTION" wrangler.jsonc
+      unset WRANGLER_CONFIG_PRODUCTION
+      # Same fail-closed check as staging: a missing environment block must not
+      # silently deploy the top-level profile to production.
+      yarn wrangler deploy --dry-run --env production > /tmp/preflight-production.log 2>&1 || {
+        cat /tmp/preflight-production.log
+        exit 1
+      }
+      if ! grep -Eq 'env\.DB \(fmail-production\)' /tmp/preflight-production.log ||
+         ! grep -Eq 'env\.EMAIL \(' /tmp/preflight-production.log; then
+        cat /tmp/preflight-production.log
+        echo "Refusing to deploy: the production profile did not resolve env.DB (fmail-production) and env.EMAIL." >&2
+        exit 1
+      fi
+      grep -E 'env\.(DB|EMAIL) ' /tmp/preflight-production.log
+      yarn wrangler deploy --env production
+
 include:
   - template: Security/SAST.gitlab-ci.yml
   - template: Security/Secret-Detection.gitlab-ci.yml

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FMail HTTP API
-  version: 1.1.0
+  version: 1.2.0
   description: |
     Optional HTTP interface for FMail. It is disabled by default in every
     deployed profile; enable it per environment with Cloudflare Access
@@ -16,6 +16,10 @@ info:
     substituted values are HTML-escaped; the template markup itself is not
     sanitized or rewritten. Callers own template safety, including URL schemes
     and placeholder placement in scripts, CSS, or event handlers.
+
+    HTTP error responses use RFC 9457 Problem Details with the
+    `application/problem+json` media type. FMail's error code and request ID are
+    retained as extension members.
 
     Maximum decoded message size, including the attachment, is 20 MB. At most
     one attachment is accepted. Only one recipient is accepted in v1.
@@ -149,69 +153,69 @@ paths:
             Malformed multipart request, missing required field, invalid body
             source combination, or template validation/rendering failure.
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
+                $ref: "#/components/schemas/Problem"
         "401":
           description: Missing or invalid Cloudflare Access JWT.
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
+                $ref: "#/components/schemas/Problem"
         "403":
           description: Authenticated caller is not allowed to use the sender, recipient, or endpoint.
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
+                $ref: "#/components/schemas/Problem"
         "404":
           description: HTTP interface disabled or route not found.
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
+                $ref: "#/components/schemas/Problem"
         "405":
           description: HTTP method other than POST.
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
+                $ref: "#/components/schemas/Problem"
         "409":
           description: Idempotency key reused with a different request.
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
+                $ref: "#/components/schemas/Problem"
         "413":
           description: Total decoded payload or attachment exceeds 20 MB.
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
+                $ref: "#/components/schemas/Problem"
         "422":
           description: Semantic validation failure, suppression error, or suppressed recipient.
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
+                $ref: "#/components/schemas/Problem"
         "429":
           description: Monthly quota exhausted or request rate limited.
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
+                $ref: "#/components/schemas/Problem"
         "500":
           description: Internal failure.
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
+                $ref: "#/components/schemas/Problem"
         "503":
           description: Provider unavailable, ambiguous provider result, or no active provider.
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
+                $ref: "#/components/schemas/Problem"
 components:
   securitySchemes:
     cloudflareAccess:
@@ -286,23 +290,43 @@ components:
         duplicate:
           type: boolean
           description: True when an existing idempotent result was returned.
-    ErrorEnvelope:
+    Problem:
       type: object
       required:
-        - error
+        - type
+        - title
+        - status
+        - detail
+        - instance
+        - code
+        - requestId
       properties:
-        error:
-          type: object
-          required:
-            - code
-            - message
-            - requestId
-          properties:
-            code:
-              $ref: "#/components/schemas/ErrorCode"
-            message:
-              type: string
-              description: Safe, stable message that does not echo request content.
-            requestId:
-              type: string
-              description: Opaque request identifier for support and tracing.
+        type:
+          type: string
+          format: uri-reference
+          description: |
+            Absolute URI identifying the problem type:
+            https://fmail.example/problems/<code>. The reserved example domain
+            is an opaque identifier and is not dereferenceable.
+        title:
+          type: string
+          description: Stable short summary derived from the HTTP status phrase.
+        status:
+          type: integer
+          minimum: 100
+          maximum: 599
+          description: The HTTP status code generated for this occurrence.
+        detail:
+          type: string
+          description: Safe, stable message that does not echo request content.
+        instance:
+          type: string
+          format: uri-reference
+          description: |
+            Absolute URI identifying this request occurrence under
+            https://fmail.example/requests/. Not dereferenceable.
+        code:
+          $ref: "#/components/schemas/ErrorCode"
+        requestId:
+          type: string
+          description: Opaque request identifier for support and tracing.

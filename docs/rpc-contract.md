@@ -401,6 +401,8 @@ The contract version is `1.1.0`.
 
 - Version `1.1.0` adds the optional `template`/`templateData` body source. It is
   additive: existing `content` callers are unchanged.
+- HTTP API version `1.2.0` changes only the HTTP error body to RFC 9457 Problem
+  Details. RPC results and error codes are unchanged.
 - Additive optional fields may be introduced in a backward-compatible way. FMail
   rejects unknown fields, so a caller must not send a field until the target
   Worker accepts it. Deploy the callee Worker before callers use template fields.

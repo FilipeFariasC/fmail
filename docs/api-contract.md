@@ -2,7 +2,7 @@
 
 ## Contract version
 
-Version `1.1.0`. RPC and HTTP must use the same normalized request and result types. Transport-specific parsing belongs at the boundary; domain policy belongs in the application service. Version `1.1.0` adds the optional template body source as a backward-compatible, additive change; existing `content` requests are unchanged.
+Version `1.2.0`. RPC and HTTP must use the same normalized request and result types. Transport-specific parsing belongs at the boundary; domain policy belongs in the application service. Version `1.1.0` added the optional template body source as a backward-compatible, additive change; existing `content` requests are unchanged. Version `1.2.0` changes HTTP error responses to RFC 9457 Problem Details; request fields, RPC results, and error codes are unchanged.
 
 ## Shared types
 
@@ -182,19 +182,32 @@ Exactly one `attachment` part is allowed. The filename must not contain path sep
 | `500`       | Internal failure.                                                                 |
 | `503`       | Provider unavailable, ambiguous provider result, or no active provider.           |
 
-Error body:
+Error body (RFC 9457 Problem Details):
 
 ```json
 {
-  "error": {
-    "code": "VALIDATION_ERROR",
-    "message": "Safe, stable message",
-    "requestId": "req_..."
-  }
+  "type": "https://fmail.example/problems/VALIDATION_ERROR",
+  "title": "Unprocessable Content",
+  "status": 422,
+  "detail": "The request is invalid.",
+  "instance": "https://fmail.example/requests/req_...",
+  "code": "VALIDATION_ERROR",
+  "requestId": "req_..."
 }
 ```
 
+HTTP errors use the `application/problem+json` media type. `type`, `title`,
+`status`, `detail`, and `instance` are RFC 9457 members; `code` and `requestId`
+are extension members retained from the previous error contract. The
+`fmail.example` domain is reserved for documentation and is an opaque,
+non-dereferenceable identifier — not a hosted service. `title` is derived from
+the HTTP status phrase and is stable across occurrences; `detail` is the safe
+message for the code. Clients that parsed the former nested `error` object must
+migrate to the top-level members.
+
 Messages must not echo addresses, message content, provider responses, stack traces, or secrets. Template body-source, syntax, and rendering failures return `400` with `TEMPLATE_VALIDATION_ERROR`.
+
+The HTTP error representation changed in HTTP API version `1.2.0` from a custom nested `error` object to RFC 9457 Problem Details. RPC results and `FmailErrorCode` values did not change.
 
 Inserted values are not re-scanned for placeholders; a value that contains `{{...}}` is inserted literally.
 

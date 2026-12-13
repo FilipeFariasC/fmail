@@ -1,6 +1,27 @@
 import { safeErrorMessage } from "../domain/errors";
 import type { FmailErrorCode, SendEmailResult } from "../domain/types";
 
+// Type and instance URIs use the reserved .example domain as stable, opaque
+// identifiers. They are intentionally not dereferenceable (RFC 9457, 3.1.1).
+const problemTypeBase = "https://fmail.example/problems/";
+const problemInstanceBase = "https://fmail.example/requests/";
+
+// Stable titles derive from the HTTP status phrase, so they do not change
+// between occurrences of the same problem type (RFC 9457, 3.1.3).
+const statusTitles: Record<number, string> = {
+  400: "Bad Request",
+  401: "Unauthorized",
+  403: "Forbidden",
+  404: "Not Found",
+  405: "Method Not Allowed",
+  409: "Conflict",
+  413: "Content Too Large",
+  422: "Unprocessable Content",
+  429: "Too Many Requests",
+  500: "Internal Server Error",
+  503: "Service Unavailable",
+};
+
 export function toHttpResponse(result: SendEmailResult): Response {
   if (result.status === "SENT") {
     return json(result, 200);
@@ -14,16 +35,24 @@ export function toHttpResponse(result: SendEmailResult): Response {
 }
 
 export function jsonError(status: number, code: FmailErrorCode, requestId: string): Response {
-  return json(
-    {
-      error: {
-        code,
-        message: safeErrorMessage(code),
-        requestId,
-      },
-    },
+  const problem = {
+    type: `${problemTypeBase}${code}`,
+    title: statusTitles[status] ?? "Error",
     status,
-  );
+    detail: safeErrorMessage(code),
+    instance: `${problemInstanceBase}${encodeURIComponent(requestId)}`,
+    // Extension members retained from the previous error contract.
+    code,
+    requestId,
+  };
+
+  return new Response(JSON.stringify(problem), {
+    status,
+    headers: {
+      "content-type": "application/problem+json",
+      "cache-control": "no-store",
+    },
+  });
 }
 
 function statusFor(code: FmailErrorCode): number {

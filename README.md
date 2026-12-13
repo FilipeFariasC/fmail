@@ -238,7 +238,7 @@ Segredos/configuração sensível: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
 7. Verifique o envio controlado e só então publique produção: `mise run deploy-production` ou execute o job manual `deploy:production`.
 8. Verifique Access, D1, cota, provedores e `UNKNOWN`.
 
-Os jobs de deploy do GitLab são manuais, restritos à branch padrão e serializados por ambiente. Eles leem a configuração real do Wrangler de variáveis protegidas do tipo File e nunca executam migrações; consulte [`docs/operations.md`](docs/operations.md#gitlab-release-pipeline) para as variáveis, a proteção de ambientes e as verificações prévias.
+Os jobs de deploy do GitLab são manuais e restritos por branch: `deploy:staging` executa a partir de `staging`, e `deploy:production` a partir de `main`. Eles são serializados por ambiente, leem a configuração real do Wrangler de variáveis protegidas do tipo File e nunca executam migrações; consulte [`docs/operations.md`](docs/operations.md#gitlab-release-pipeline) para o fluxo de branches, variáveis, proteção de ambientes e verificações prévias.
 
 ## Versionamento
 

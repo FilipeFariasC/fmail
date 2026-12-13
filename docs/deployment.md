@@ -291,7 +291,7 @@ mise run deploy-production
 
 Production must show `env.DB` as `fmail-production`, `ENVIRONMENT=production`, `MONTHLY_EMAIL_LIMIT=300`, `HTTP_API_ENABLED=false`, and an unrestricted `EMAIL` binding. Do not deploy production before staging verification.
 
-The GitLab pipeline performs the same dry runs in its `bundle` job and offers manual `deploy:staging` and `deploy:production` jobs. It reads the real Wrangler config from protected File-type variables and refuses to deploy unless the expected environment bindings resolve. See [`operations.md`](operations.md#gitlab-release-pipeline) for the variables, protected environments, and gates. The manual recipe above remains the fallback and the authority for migrations, which the pipeline never runs.
+The GitLab pipeline performs the same dry runs in its `bundle` job and offers manual `deploy:staging` (only from the `staging` branch) and `deploy:production` (only from `main`) jobs. It reads the real Wrangler config from protected File-type variables and refuses to deploy unless the expected environment bindings resolve. See [`operations.md`](operations.md#gitlab-release-pipeline) for the branch flow, variables, protected environments, and gates. The manual recipe above remains the fallback and the authority for migrations, which the pipeline never runs.
 
 ## 9. Verification checklist
 

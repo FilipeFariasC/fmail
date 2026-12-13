@@ -239,7 +239,7 @@ Secrets/sensitive configuration: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `
 7. Verify a controlled send, then publish production: `mise run deploy-production`, or run the manual `deploy:production` job.
 8. Verify Access, D1, quota, providers, and `UNKNOWN` results.
 
-The GitLab deploy jobs are manual, restricted to the default branch, and serialized per environment. They read the real Wrangler config from protected File-type variables and never run migrations; see [`docs/operations.md`](docs/operations.md#gitlab-release-pipeline) for the variables, environment protection, and preflight checks.
+The GitLab deploy jobs are manual and branch-scoped: `deploy:staging` runs from `staging`, and `deploy:production` runs from `main`. They are serialized per environment, read the real Wrangler config from protected File-type variables, and never run migrations; see [`docs/operations.md`](docs/operations.md#gitlab-release-pipeline) for the branch flow, variables, environment protection, and preflight checks.
 
 ## Version control
 

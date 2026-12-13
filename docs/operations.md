@@ -235,7 +235,7 @@ Before the first deploy, copy `wrangler.jsonc.example` to `wrangler.jsonc` and f
    ```
 8. Verify quota, provider, and error signals.
 
-The GitLab `verify` job runs `npm ci` and `npm run check`. No deployment has been performed.
+The GitLab `verify` job runs `yarn install --immutable` and `yarn run check`. No deployment has been performed.
 
 ## Rollback
 

@@ -29,7 +29,7 @@ Copy `wrangler.jsonc.example` to `wrangler.jsonc` before running Wrangler; the r
 
 ## Prerequisites
 
-- mise and the pinned Node.js toolchain.
+- mise with the pinned Node.js and Yarn toolchain.
 - A Cloudflare account with Workers, D1, and Email Sending access.
 - An AWS account with SES access in the selected region.
 - Verified sending domains for each provider.

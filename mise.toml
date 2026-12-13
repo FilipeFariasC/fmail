@@ -1,5 +1,6 @@
 [tools]
 node = "24.24.0"
+yarn = "4.19.0"
 wrangler = "4.173.1"
 "cloudflare-cf" = "1.1.0"
 
@@ -8,35 +9,35 @@ NODE_ENV = "development"
 
 [tasks.install]
 description = "Install the pinned dependency tree"
-run = "npm ci"
+run = "corepack yarn install --immutable"
 
 [tasks.dev]
 description = "Run the Worker locally"
-run = "npm run dev"
+run = "corepack yarn run dev"
 
 [tasks.dev-staging]
 description = "Run the staging Worker locally with local D1 and no Access auth"
-run = "npm run dev:staging"
+run = "corepack yarn run dev:staging"
 
 [tasks.test]
 description = "Run the offline test suite"
-run = "npm test"
+run = "corepack yarn run test"
 
 [tasks.typecheck]
 description = "Type-check the Worker and tests"
-run = "npm run typecheck"
+run = "corepack yarn run typecheck"
 
 [tasks.lint]
 description = "Lint the project"
-run = "npm run lint"
+run = "corepack yarn run lint"
 
 [tasks.format]
 description = "Format the project"
-run = "npm run format:write"
+run = "corepack yarn run format:write"
 
 [tasks.check]
 description = "Run typecheck, lint, format check, and tests"
-run = "npm run check"
+run = "corepack yarn run check"
 
 [tasks.diagrams]
 description = "Render the Mermaid diagrams to SVG and PNG"
@@ -44,32 +45,32 @@ run = "./scripts/render-diagrams.sh"
 
 [tasks.db-migrate-local]
 description = "Apply D1 migrations locally"
-run = "npm run db:migrate:local"
+run = "corepack yarn run db:migrate:local"
 
 [tasks.db-migrate-staging-local]
 description = "Apply D1 migrations to the local staging database"
-run = "npm run db:migrate:staging:local"
+run = "corepack yarn run db:migrate:staging:local"
 
 [tasks.db-migrate-staging]
 description = "Apply D1 migrations to the staging database"
-run = "npm run db:migrate:staging"
+run = "corepack yarn run db:migrate:staging"
 
 [tasks.db-migrate-production]
 description = "Apply D1 migrations to the production database"
-run = "npm run db:migrate:production"
+run = "corepack yarn run db:migrate:production"
 
 [tasks.dry-run-staging]
 description = "Validate the staging Worker bundle and bindings"
-run = "npm run deploy:dry-run:staging"
+run = "corepack yarn run deploy:dry-run:staging"
 
 [tasks.dry-run-production]
 description = "Validate the production Worker bundle and bindings"
-run = "npm run deploy:dry-run:production"
+run = "corepack yarn run deploy:dry-run:production"
 
 [tasks.deploy-staging]
 description = "Deploy the staging Worker environment"
-run = "npm run deploy:staging"
+run = "corepack yarn run deploy:staging"
 
 [tasks.deploy-production]
 description = "Deploy the production Worker environment"
-run = "npm run deploy:production"
+run = "corepack yarn run deploy:production"

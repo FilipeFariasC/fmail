@@ -15,8 +15,9 @@ verify:
   # Pinned to the same Node version as mise.toml instead of a mutable tag.
   image: node:24.24.0
   script:
-    - npm ci
-    - npm run check
+    - corepack enable
+    - yarn install --immutable
+    - yarn run check
 include:
   - template: Security/SAST.gitlab-ci.yml
   - template: Security/Secret-Detection.gitlab-ci.yml

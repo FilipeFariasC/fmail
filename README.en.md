@@ -150,9 +150,9 @@ Lawful basis, international transfers, provider retention, backups, and data-sub
 The generic model in `templates/template.html.example` is a static example with `{{...}}`
 variables; FMail does not evaluate or render them. To generate
 `templates/template.min.html.example`, run
-`npm run minify:html -- templates/template.html.example templates/template.min.html.example`.
-`npm run check:html-template` verifies that the minified version is synchronized with its source
-and is included in `npm run check`. HTML-escape text values and validate the link as an HTTPS URL
+`yarn run minify:html -- templates/template.html.example templates/template.min.html.example`.
+`yarn run check:html-template` verifies that the minified version is synchronized with its source
+and is included in `yarn run check`. HTML-escape text values and validate the link as an HTTPS URL
 before replacing variables.
 
 ## Local development
@@ -160,7 +160,7 @@ before replacing variables.
 Prerequisites:
 
 - mise.
-- Node.js 24.24.0 (installed by mise).
+- Node.js 24.24.0 and Yarn 4.19.0 (installed by mise).
 - Wrangler (installed by pinned dependencies).
 - A Cloudflare account with D1 and Email Service, when applicable.
 - AWS SES credentials with least-privilege permissions, only for controlled-environment testing.
@@ -176,7 +176,7 @@ mise run check
 mise run dev
 ```
 
-- `mise run install` runs `npm ci` with the lockfile.
+- `mise run install` runs `yarn install --immutable` with the lockfile.
 - Copy `wrangler.jsonc.example` to `wrangler.jsonc` before running Wrangler. The real file is gitignored and holds environment-specific resource IDs.
 - `mise run db-migrate-local` applies the migration to local D1.
 - `mise run check` runs typecheck, lint, format check, and tests.
@@ -184,7 +184,7 @@ mise run dev
 - For local variables, create `.dev.vars` from [`.env.example`](.env.example). `.dev.vars` is gitignored.
 - For local staging HTTP, create `.dev.vars.staging`, run `mise run db-migrate-staging-local` and `mise run dev-staging`, then send a request without an Access JWT. Cloud staging still requires Access; see [`docs/deployment.md`](docs/deployment.md#local-http-against-staging).
 
-Tests run offline with local D1, fake providers, and a fake MX resolver. No default test calls AWS, Cloudflare, or external DNS. The GitLab CI `verify` job runs `npm ci` and `npm run check`.
+Tests run offline with local D1, fake providers, and a fake MX resolver. No default test calls AWS, Cloudflare, or external DNS. The GitLab CI `verify` job runs `yarn install --immutable` and `yarn run check`.
 
 ## Configuration
 

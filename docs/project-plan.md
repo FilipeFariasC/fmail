@@ -6,7 +6,7 @@ Initial implementation complete. This document records the approved scope and th
 
 ## Verification evidence
 
-- `npm run check` passes: TypeScript, ESLint, Prettier, and 80 offline tests.
+- `yarn run check` passes: TypeScript, ESLint, Prettier, and 80 offline tests.
 - `wrangler deploy --dry-run` builds the Worker and resolves the D1 and `send_email` bindings.
 - Tests use local D1, fake providers, and a fake MX resolver; no live provider calls.
 

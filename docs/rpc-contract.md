@@ -96,7 +96,7 @@ production Worker.
 Generate the caller's binding types from both Wrangler configurations:
 
 ```sh
-npx wrangler types \
+yarn exec wrangler types \
   -c ./wrangler.jsonc \
   -c ../fmail/wrangler.jsonc
 ```

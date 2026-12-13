@@ -101,7 +101,7 @@ npx wrangler types \
   -c ../fmail/wrangler.jsonc
 ```
 
-The generated environment contains a typed Service binding:
+The FMail checkout must have a local `wrangler.jsonc` created from `wrangler.jsonc.example`; the real file is gitignored. The generated environment contains a typed Service binding:
 
 ```ts
 interface Env {

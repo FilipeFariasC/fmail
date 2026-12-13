@@ -1,12 +1,19 @@
+import { copyFileSync } from "node:fs";
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
+
+// Wrangler infers the configuration format from the file extension, so the
+// tracked `.example` file is copied to a parseable path before the plugin
+// reads it. The copy stays in the project root so relative paths resolve.
+const testWranglerConfig = ".wrangler.test.jsonc";
+copyFileSync("wrangler.jsonc.example", testWranglerConfig);
 
 export default defineConfig({
   plugins: [
     cloudflareTest({
       remoteBindings: false,
       wrangler: {
-        configPath: "./wrangler.jsonc",
+        configPath: testWranglerConfig,
       },
       miniflare: {
         bindings: {

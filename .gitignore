@@ -162,6 +162,12 @@ vite.config.ts.timestamp-*
 .dev.vars.*
 .DS_Store
 
+# Wrangler configuration with real Cloudflare resource IDs.
+# Copy wrangler.jsonc.example to wrangler.jsonc before running Wrangler.
+wrangler.jsonc
+wrangler.json
+# Parseable copy generated from wrangler.jsonc.example for Vitest.
+.wrangler.test.jsonc
 
 templates/*
 !templates/.gitkeep

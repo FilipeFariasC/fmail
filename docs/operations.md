@@ -53,7 +53,7 @@ wrangler secret put --env staging CLOUDFLARE_API_TOKEN       # when Cloudflare i
 
 When HTTP is enabled for an environment, also set `CLOUDFLARE_ACCESS_AUDIENCE` and `CLOUDFLARE_ACCESS_ISSUER` for that environment. Repeat with `--env production` for production, setting the Access secrets only when HTTP is enabled there. Never reuse staging secrets in production. The Cloudflare API token needs at least the **Email Sending Read** permission for suppression lookups. The AWS principal needs only the SES send and suppression-read actions required for the configured region; validate the exact IAM actions against the SES v2 API before production.
 
-Never place these values in `wrangler.jsonc`, D1, source, logs, or `.env` committed to Git. `.env.example` contains placeholders only.
+Never commit these values or place them in `wrangler.jsonc`, D1, source, logs, or `.env` files. `wrangler.jsonc` is gitignored and holds only non-secret resource IDs and variables; `.env.example` contains placeholders only.
 
 ## Startup validation
 
@@ -205,6 +205,8 @@ Alert on:
 Dashboards must use aggregate counts only. Do not add address, subject, content, or attachment dimensions.
 
 ## Deployment
+
+Before the first deploy, copy `wrangler.jsonc.example` to `wrangler.jsonc` and fill in the D1 IDs. The real file is gitignored.
 
 1. Run `mise run check`.
 2. Apply the staging migration before deploying staging:

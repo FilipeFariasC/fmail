@@ -14,7 +14,7 @@ Each profile must have its own Worker environment, D1 database, sender identity,
 | Staging    | `--env staging`    | `fmail-email-sender-staging`    | `fmail-staging`    | `EMAIL`, no restriction | AWS first; Cloudflare disabled initially | 20    | disabled (local dev: bypass) |
 | Production | `--env production` | `fmail-email-sender-production` | `fmail-production` | `EMAIL`, no restriction | AWS first; Cloudflare disabled initially | 300   | disabled                     |
 
-Replace the D1 `database_id` placeholders with your resource IDs. `ALLOWED_SENDERS` and `AWS_SES_CONFIGURATION_SET` are Worker secrets, not vars, so the real sender and configuration-set names never enter `wrangler.jsonc`. `send_email` bindings are not inherited by Wrangler environments, so each profile declares its own; the binding carries no sender or destination restriction and application-level checks enforce the sender allowlist.
+Copy `wrangler.jsonc.example` to `wrangler.jsonc` before running Wrangler; the real file is gitignored and holds your resource IDs. Replace the D1 `database_id` placeholders with your resource IDs. `ALLOWED_SENDERS` and `AWS_SES_CONFIGURATION_SET` are Worker secrets, not vars, so the real sender and configuration-set names never enter `wrangler.jsonc`. `send_email` bindings are not inherited by Wrangler environments, so each profile declares its own; the binding carries no sender or destination restriction and application-level checks enforce the sender allowlist.
 
 ## Isolation rules
 
@@ -47,7 +47,7 @@ wrangler d1 create fmail-staging
 wrangler d1 create fmail-production
 ```
 
-Copy each returned database ID into the matching `d1_databases` entry in `wrangler.jsonc`. Do not reuse the local `fmail` database for a cloud environment.
+Copy each returned database ID into the matching `d1_databases` entry in your local `wrangler.jsonc`. Do not reuse the local `fmail` database for a cloud environment.
 
 ## 2. Configure sending identities
 
@@ -154,12 +154,13 @@ When HTTP is enabled for an environment, also set `CLOUDFLARE_ACCESS_AUDIENCE` a
 
 ## 6. Local development
 
-Create `.dev.vars` from `.env.example` and replace every placeholder. Use local D1 and avoid live provider credentials for tests.
+Create `.dev.vars` from `.env.example` and replace every placeholder. Use local D1 and avoid live provider credentials for tests. Copy `wrangler.jsonc.example` to `wrangler.jsonc` once; the real file is gitignored.
 
 ```sh
 mise trust
 mise install
 mise run install
+cp wrangler.jsonc.example wrangler.jsonc
 mise run db-migrate-local
 mise run check
 mise run dev

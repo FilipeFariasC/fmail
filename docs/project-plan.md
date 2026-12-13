@@ -132,7 +132,7 @@ Implemented: scaffold, validation core, D1 persistence, AWS adapter, Cloudflare 
 - **Operations:** Cloudflare/AWS configuration, secrets, deployment, alerts.
 - **Security/privacy:** review and acceptance of residual risk.
 
-Shared files such as `wrangler.jsonc`, lockfiles, migrations, and CI configuration require serialized ownership during parallel work.
+Shared files such as `wrangler.jsonc.example`, lockfiles, migrations, and CI configuration require serialized ownership during parallel work.
 
 ## Risks
 

@@ -127,7 +127,7 @@ Aspectos de base legal, transferência internacional, retenção de provedores, 
 ├── vitest.config.ts
 ├── eslint.config.mjs
 ├── .prettierrc.json
-├── wrangler.jsonc
+├── wrangler.jsonc.example
 ├── migrations/0001_initial.sql
 ├── openapi.yaml
 ├── src/
@@ -177,6 +177,7 @@ mise run dev
 ```
 
 - `mise run install` executa `npm ci` com o lockfile.
+- Copie `wrangler.jsonc.example` para `wrangler.jsonc` antes de executar o Wrangler. O arquivo real é ignorado pelo Git e contém os IDs de recursos de cada ambiente.
 - `mise run db-migrate-local` aplica a migração no D1 local.
 - `mise run check` executa typecheck, lint, verificação de formatação e testes.
 - `mise run dev` inicia o Worker local.
@@ -212,7 +213,7 @@ Segredos/configuração sensível: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
 ## Deploy
 
 1. Crie os bancos D1 e as identidades de envio separados; consulte a [receita de deploy](docs/deployment.md).
-2. Substitua os IDs de D1, remetentes e demais valores em `wrangler.jsonc`.
+2. Copie `wrangler.jsonc.example` para `wrangler.jsonc` (o arquivo é ignorado pelo Git) e substitua os IDs de D1 e os valores de cada ambiente.
 3. Configure os segredos de cada ambiente com `wrangler secret put --env <staging|production>`.
 4. Aplique as migrações: `mise run db-migrate-staging` e `mise run db-migrate-production`.
 5. Valide o build: `mise run dry-run-staging` e `mise run dry-run-production`.

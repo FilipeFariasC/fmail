@@ -127,7 +127,7 @@ Lawful basis, international transfers, provider retention, backups, and data-sub
 ├── vitest.config.ts
 ├── eslint.config.mjs
 ├── .prettierrc.json
-├── wrangler.jsonc
+├── wrangler.jsonc.example
 ├── migrations/0001_initial.sql
 ├── openapi.yaml
 ├── src/
@@ -177,6 +177,7 @@ mise run dev
 ```
 
 - `mise run install` runs `npm ci` with the lockfile.
+- Copy `wrangler.jsonc.example` to `wrangler.jsonc` before running Wrangler. The real file is gitignored and holds environment-specific resource IDs.
 - `mise run db-migrate-local` applies the migration to local D1.
 - `mise run check` runs typecheck, lint, format check, and tests.
 - `mise run dev` starts the local Worker.
@@ -212,7 +213,7 @@ Secrets/sensitive configuration: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `
 ## Deploy
 
 1. Create the separate D1 databases and sending identities; follow the [deployment recipe](docs/deployment.md).
-2. Replace the D1 IDs, sender addresses, and environment values in `wrangler.jsonc`.
+2. Copy `wrangler.jsonc.example` to `wrangler.jsonc` (it is gitignored), then replace the D1 IDs and environment values.
 3. Set each environment's secrets with `wrangler secret put --env <staging|production>`.
 4. Apply migrations: `mise run db-migrate-staging` and `mise run db-migrate-production`.
 5. Validate builds: `mise run dry-run-staging` and `mise run dry-run-production`.

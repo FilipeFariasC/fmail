@@ -14,7 +14,7 @@ Use it together with [`deployment.md`](deployment.md). The deployment document i
 | Staging    | `fmail-email-sender-staging`    | `fmail-staging`    | `ALLOWED_SENDERS` secret | no allowlist; any valid recipient | 20    | disabled (local dev: bypass) |
 | Production | `fmail-email-sender-production` | `fmail-production` | `ALLOWED_SENDERS` secret | normal recipients                 | 300   | disabled                     |
 
-Replace every `example.com` value with your real domain and addresses. Each profile must have its own D1 database, sender identity, credentials, API token, and SES configuration set.
+Replace every `example.com` value with your real domain and addresses. Each profile must have its own D1 database, sender identity, credentials, API token, and SES configuration set. Copy `wrangler.jsonc.example` to `wrangler.jsonc` before any Wrangler command; the real file is gitignored and holds your resource IDs.
 
 ## 1. Prepare accounts and tools
 
@@ -59,7 +59,7 @@ wrangler d1 create fmail-staging
 wrangler d1 create fmail-production
 ```
 
-Each command prints a database ID. Replace the corresponding placeholder in `wrangler.jsonc`:
+Each command prints a database ID. Replace the corresponding placeholder in your local `wrangler.jsonc`:
 
 - staging `d1_databases[0].database_id`
 - production `d1_databases[0].database_id`
@@ -236,7 +236,7 @@ aws iam create-access-key \
   --profile fmail-staging
 ```
 
-Store the access key and secret only in Worker secrets. Never place them in `wrangler.jsonc`, D1, source, logs, or `.env` files. Rotate them regularly.
+Store the access key and secret only in Worker secrets. Never commit them or place them in `wrangler.jsonc`, D1, source, logs, or `.env` files. `wrangler.jsonc` is gitignored and must not contain provider credentials. Rotate them regularly.
 
 If your deployment process supports temporary credentials, set `AWS_SESSION_TOKEN` alongside the access key and secret.
 

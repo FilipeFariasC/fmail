@@ -1,3 +1,6 @@
+// Copy this file to wrangler.jsonc and fill in the environment-specific
+// D1 database IDs before deploying. wrangler.jsonc is ignored by Git because
+// it holds real Cloudflare resource IDs; this example is safe to commit.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "fmail-email-sender",

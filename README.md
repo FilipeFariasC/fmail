@@ -160,7 +160,7 @@ URL HTTPS antes de substituir as variáveis.
 Pré-requisitos:
 
 - mise.
-- Node.js 22.23.5 (instalado pelo mise).
+- Node.js 24.24.0 (instalado pelo mise).
 - Wrangler (instalado pelas dependências fixadas).
 - Uma conta Cloudflare com D1 e Email Service, quando aplicável.
 - Credenciais AWS SES com permissões mínimas, somente para testes em ambiente controlado.

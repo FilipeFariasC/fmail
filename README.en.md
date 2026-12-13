@@ -160,7 +160,7 @@ before replacing variables.
 Prerequisites:
 
 - mise.
-- Node.js 22.23.5 (installed by mise).
+- Node.js 24.24.0 (installed by mise).
 - Wrangler (installed by pinned dependencies).
 - A Cloudflare account with D1 and Email Service, when applicable.
 - AWS SES credentials with least-privilege permissions, only for controlled-environment testing.

@@ -2,7 +2,7 @@
 
 ## Scope
 
-Runbook for configuration, provider enablement, quota handling, unknown reconciliation, retention, secrets, deployment, and rollback. The Worker, migration, and offline checks are implemented; no production deployment has been performed. Variable and secret metadata live in [`configuration.md`](configuration.md). See [`deployment.md`](deployment.md) for the short AWS/Cloudflare recipe, [`manual-cloud-setup.md`](manual-cloud-setup.md) for the detailed manual setup guide, and [`diagrams/README.md`](diagrams/README.md) for the flow, ER, and sequence diagrams.
+Runbook for configuration, provider enablement, quota handling, unknown reconciliation, retention, secrets, deployment, and rollback. The Worker, migration, and offline checks are implemented; staging and production Workers are deployed, but production sending is not yet validated. Variable and secret metadata live in [`configuration.md`](configuration.md). See [`deployment.md`](deployment.md) for the short AWS/Cloudflare recipe, [`manual-cloud-setup.md`](manual-cloud-setup.md) for the detailed manual setup guide, and [`diagrams/README.md`](diagrams/README.md) for the flow, ER, and sequence diagrams.
 
 ## Environment profiles
 
@@ -235,7 +235,7 @@ Before the first deploy, copy `wrangler.jsonc.example` to `wrangler.jsonc` and f
    ```
 8. Verify quota, provider, and error signals.
 
-The GitLab `verify` job runs `yarn install --immutable` and `yarn run check`. No deployment has been performed.
+The GitLab `verify` job runs `yarn install --immutable` and `yarn run check`. Staging and production Workers are deployed; no production send has been validated.
 
 ## Rollback
 
@@ -277,4 +277,4 @@ GitLab is the primary remote and GitHub is the mirror; `origin` pushes to both. 
 
 ## Current state
 
-The Worker, D1 migration, offline tests, mise tasks, staging/production profiles, and documentation are implemented. No Cloudflare or AWS resource has been created or changed, and no production deployment has occurred.
+The Worker, D1 migration, offline tests, mise tasks, staging/production profiles, and documentation are implemented. Cloudflare D1 databases, Worker secrets, and staging/production Workers are provisioned. Production sending has not been validated.

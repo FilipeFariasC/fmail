@@ -281,7 +281,17 @@ mise run db-migrate-staging
 mise run db-migrate-production
 ```
 
-Verify the database names in the command output. Each command targets a separate D1 database. Back up production before destructive schema changes.
+Verify the database names in the command output. Each command targets a separate
+D1 database through its Wrangler environment: the remote staging and production
+tasks pass `--env staging` and `--env production`, while the two `*-local` tasks
+target local D1. Confirm applied migrations with:
+
+```sh
+wrangler d1 migrations list fmail-staging --remote --env staging
+wrangler d1 migrations list fmail-production --remote --env production
+```
+
+Back up production before destructive schema changes.
 
 ## 11. Dry-run and deploy
 
@@ -378,6 +388,10 @@ Then set `CLOUDFLARE_EMAIL_ENABLED=true` in staging, validate, and only later co
 | Retention not running                                | Cron or config error                        | Check Wrangler triggers and Worker logs.                                    |
 
 ## Final checklist
+
+Status (2026-12-13): staging and production Workers and D1 migrations are
+deployed. The items below for controlled-send verification, production
+sign-off, and security/privacy reviews remain open.
 
 - [ ] Separate D1 IDs for staging and production.
 - [ ] Separate sender identities and verified domains.

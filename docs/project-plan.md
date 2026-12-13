@@ -2,7 +2,7 @@
 
 ## Status
 
-Initial implementation complete. This document records the approved scope and the handoffs used to build it. Production deployment and privacy approval are still pending.
+Initial implementation complete. This document records the approved scope and the handoffs used to build it. Staging and production Workers are deployed; production sending validation, security review, and privacy approval are still pending.
 
 ## Verification evidence
 
@@ -125,7 +125,7 @@ Detailed boundaries and lifecycle are in [`architecture.md`](architecture.md).
 | 11. QA                 | `dev` + QA guidance | Full offline acceptance suite and evidence.                                    | AC traceability report        |
 | 12. Git                | Orchestrator        | Initialize `main` and configure approved GitLab/GitHub remotes.                | `git remote -v`               |
 
-Implemented: scaffold, validation core, D1 persistence, AWS adapter, Cloudflare adapter, entrypoints, and the offline acceptance suite. Pending: security review, privacy review, production configuration, and deployment.
+Implemented: scaffold, validation core, D1 persistence, AWS adapter, Cloudflare adapter, entrypoints, offline acceptance suite, and staging/production deployment. Pending: security review, privacy review, controlled production send validation, and production sign-off.
 
 ## Ownership boundaries
 

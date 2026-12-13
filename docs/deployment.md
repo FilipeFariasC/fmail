@@ -231,7 +231,17 @@ mise run db-migrate-staging
 mise run db-migrate-production
 ```
 
-Each command targets a different D1 database. Confirm the database name in the command output. Back up production before destructive schema changes.
+Each command targets a different D1 database through its environment: the
+remote staging and production tasks pass `--env staging` and `--env production`
+to Wrangler, while the two `*-local` tasks target local D1. Confirm the database
+name in the command output. Verify applied migrations with:
+
+```sh
+wrangler d1 migrations list fmail-staging --remote --env staging
+wrangler d1 migrations list fmail-production --remote --env production
+```
+
+Back up production before destructive schema changes.
 
 ## 8. Dry-run and deploy
 

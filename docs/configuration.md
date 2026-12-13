@@ -30,19 +30,19 @@ Worker names use Wrangler's automatic `<top-level-name>-<environment>` rule:
 the top-level name is `fmail` and the `staging`/`production` sections carry no
 `name`, so they deploy as `fmail-staging` and `fmail-production`.
 
-| Name                           | Kind               | Required                         | Purpose                                                        | Rename continuity                                                                      |
-| ------------------------------ | ------------------ | -------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `name`                         | Worker config      | Always                           | Worker identity (`fmail`, `fmail-staging`, `fmail-production`) | Changing it creates a new Worker; history and secrets are not transferred              |
-| `main`                         | Worker config      | Always                           | Entrypoint `src/index.ts`                                      | Unchanged by rename                                                                    |
-| `compatibility_date`           | Worker config      | Always                           | Runtime compatibility pin (`2026-12-06`)                       | Unchanged by rename                                                                    |
-| `compatibility_flags`          | Worker config      | Always                           | `nodejs_compat`                                                | Unchanged by rename                                                                    |
-| `observability.enabled`        | Worker config      | Always                           | Worker logs and metrics                                        | New Worker starts its own history                                                      |
-| `workers_dev` / `preview_urls` | Worker config      | Always                           | Both `false`; no public URL                                    | Unchanged by rename                                                                    |
-| `upload_source_maps`           | Worker config      | Always                           | Upload source maps                                             | Unchanged by rename                                                                    |
-| `triggers.crons`               | Cron trigger       | Always                           | `0 3 * * *` daily retention cleanup                            | Recreated on the new Worker; the old Worker keeps its trigger until deleted            |
-| `DB`                           | D1 binding         | Always                           | Metadata, idempotency, quota, retention                        | Same database ID per environment; no data migration; D1 is not deleted with the Worker |
-| `EMAIL`                        | Send Email binding | When Cloudflare Email is enabled | Cloudflare sending binding                                     | Declared per environment; no sender or destination restriction                         |
-| `services`                     | Service bindings   | None                             | No consumers currently bind to these Workers                   | No consumer migration needed                                                           |
+| Name                           | Kind               | Required                         | Purpose                                                        | Rename continuity                                                                                                                    |
+| ------------------------------ | ------------------ | -------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `name`                         | Worker config      | Always                           | Worker identity (`fmail`, `fmail-staging`, `fmail-production`) | Changing it creates a new Worker; history and secrets are not transferred                                                            |
+| `main`                         | Worker config      | Always                           | Entrypoint `src/index.ts`                                      | Unchanged by rename                                                                                                                  |
+| `compatibility_date`           | Worker config      | Always                           | Runtime compatibility pin (`2026-12-06`)                       | Unchanged by rename                                                                                                                  |
+| `compatibility_flags`          | Worker config      | Always                           | `nodejs_compat`                                                | Unchanged by rename                                                                                                                  |
+| `observability.enabled`        | Worker config      | Always                           | Worker logs and metrics                                        | New Worker starts its own history                                                                                                    |
+| `workers_dev` / `preview_urls` | Worker config      | Always                           | Both `false`; no public URL                                    | Unchanged by rename                                                                                                                  |
+| `upload_source_maps`           | Worker config      | Always                           | Upload source maps                                             | Unchanged by rename                                                                                                                  |
+| `triggers.crons`               | Cron trigger       | Always                           | `0 3 * * *` daily retention cleanup                            | Recreated on the new Worker; the old Worker keeps its trigger until deleted                                                          |
+| `DB`                           | D1 binding         | Always                           | Metadata, idempotency, quota, retention                        | Same database ID per environment; Worker rename does not change D1; schema migrations still apply; D1 is not deleted with the Worker |
+| `EMAIL`                        | Send Email binding | When Cloudflare Email is enabled | Cloudflare sending binding                                     | Declared per environment; no sender or destination restriction                                                                       |
+| `services`                     | Service bindings   | None                             | No consumers currently bind to these Workers                   | No consumer migration needed                                                                                                         |
 
 ### Environment matrix
 
@@ -54,6 +54,19 @@ the top-level name is `fmail` and the `staging`/`production` sections carry no
 
 Resources, secrets, sender identities, API tokens, and quotas are independent
 per profile. Never reuse staging secrets in production.
+
+## D1 migrations
+
+Schema changes are applied per environment, separately from Worker deploys and
+renames. `mise run db-migrate-staging` and `mise run db-migrate-production`
+target the remote D1 databases with the matching Wrangler environment;
+`mise run db-migrate-local` and `mise run db-migrate-staging-local` target local
+D1. Confirm the database name in the output and verify applied migrations with:
+
+```sh
+wrangler d1 migrations list fmail-staging --remote --env staging
+wrangler d1 migrations list fmail-production --remote --env production
+```
 
 ## Non-secret variables
 

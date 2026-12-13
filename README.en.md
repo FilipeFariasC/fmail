@@ -2,7 +2,7 @@
 
 FMail is a small email-sending service running on Cloudflare Workers. It exposes the same send interface through Service Binding RPC and, optionally, through an HTTP multipart endpoint authenticated with Cloudflare Access. Sending uses an ordered provider chain, with AWS SES first and Cloudflare Email Service as a fallback.
 
-> **Current state:** initial implementation complete. The Worker, provider adapters, D1 persistence, migrations, and offline tests are in the repository. There is no production deployment yet, and no Cloudflare/AWS resource has been provisioned.
+> **Current state:** initial implementation complete. The Worker, provider adapters, D1 persistence, migrations, and offline tests are in the repository. Staging and production Workers, D1 databases, and secrets are provisioned; production sending still requires controlled-send verification and security/privacy sign-off.
 
 ## Purpose
 
@@ -257,7 +257,7 @@ The project uses GitLab as the source of truth and GitHub as a mirror, with `ori
 
 ## Current limitations
 
-- No production deployment.
+- The production Worker is deployed, but production sending is not yet validated by a controlled send or released after security and privacy reviews.
 - No post-send bounce ingestion; validation is pre-send only.
 - No attachment malware scanning.
 - Messages between 10 MB and 20 MB may not be accepted by AWS SES.

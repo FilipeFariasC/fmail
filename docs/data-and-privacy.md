@@ -14,7 +14,8 @@ Implementation follows this inventory: address HMACs, plaintext domains, source 
 | Display name                            | Request                                                             | Request memory, provider payload                | No                                |
 | Subject                                 | Request                                                             | Request memory, provider payload                | No                                |
 | Body content                            | Request                                                             | Request memory, provider payload                | No                                |
-| Template literal                        | Request                                                             | Request memory                                  | No                                |
+| Inline template literal                 | Request                                                             | Request memory                                  | No                                |
+| Stored template source                  | Administrator (D1)                                                  | D1, request memory                              | Yes, admin-managed                |
 | Template data (context values)          | Request                                                             | Request memory                                  | No                                |
 | Rendered body                           | Derived from template and data                                      | Request memory, provider payload                | No                                |
 | Attachment bytes and filename           | Request                                                             | Request memory, provider payload                | No                                |
@@ -34,8 +35,9 @@ Data subjects may include senders, recipients, and individuals mentioned in mess
 - Never copy production personal data into staging or tests.
 - Store hashes and domains instead of plaintext addresses.
 - Store opaque IDs instead of caller-supplied identifiers where possible.
-- Never store message content, templates, template data, rendered bodies, subjects, attachments, or raw provider payloads.
-- Never log addresses, content, templates, template data, rendered bodies, tokens, or provider response bodies.
+- Never store caller message content, caller template data, rendered bodies, subjects, attachments, or raw provider payloads.
+- Stored template source is the only persisted template content; keep it admin-managed, access-controlled, and free of caller data. Do not embed personal data in template source; if unavoidable, treat the table as personal-data storage with an explicit retention/deletion plan.
+- Never log addresses, content, inline or stored templates, template data, rendered bodies, tokens, or provider response bodies.
 - Store only bounded error codes, not provider messages that may echo input.
 - Keep `source_identity_hmac` null for RPC and present for HTTP.
 - Do not add analytics fields merely because they are available.
@@ -46,6 +48,9 @@ HMAC-SHA-256 with a secret key makes address lookup pseudonymous, not anonymous.
 
 - D1 metadata retention: **six months** from `created_at`.
 - Daily cleanup deletes expired `send_requests`; attempts cascade.
+- `stored_templates` has no automatic retention: an administrator must update
+  or delete obsolete templates. Deleting a template makes `templateId` lookups
+  return `TEMPLATE_NOT_FOUND`; existing send records are unaffected.
 - Logs and traces must have a documented retention period no longer than necessary.
 - Provider-side retention, backups, and Cloudflare/AWS logs are separate and must be verified with each processor.
 - Deletion must cover the D1 record and any derived exports or support copies.
@@ -112,7 +117,7 @@ Allowed:
 
 Forbidden:
 
-- addresses, display names, subjects, bodies, templates, template data, rendered output, attachments;
+- addresses, display names, subjects, bodies, inline or stored templates, template data, rendered output, attachments;
 - Access JWTs, cookies, authorization headers;
 - AWS credentials or signatures;
 - raw provider responses;
@@ -124,7 +129,7 @@ Redaction tests must prove these fields never appear in application logs or stor
 
 - Use synthetic addresses, content, and attachments only.
 - Do not use production data in local or CI environments.
-- Test that D1 contains no raw address, subject, body, template, template data, attachment, or provider payload.
+- Test that D1 contains no raw address, subject, caller body, caller template data, attachment, or provider payload; stored template source is the documented exception.
 - Test retention cleanup and cascade deletion.
 - Test HMAC stability for the same key and difference across keys.
 - Test that logs exclude sensitive fields.

@@ -1,5 +1,6 @@
 import { textByteLength } from "./encoding";
 import { FmailValidationError } from "./errors";
+import { templateValidationError } from "./template-errors";
 import type { ContentType } from "./types";
 
 const placeholderName = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -46,7 +47,7 @@ export function renderTemplate(
     append(template.slice(cursor, start));
     const end = template.indexOf("}}", start + 2);
     if (end === -1) {
-      throw invalidTemplate();
+      throw templateValidationError();
     }
 
     placeholders += 1;
@@ -59,12 +60,12 @@ export function renderTemplate(
 
     const name = template.slice(start + 2, end);
     if (!placeholderName.test(name) || !Object.hasOwn(data, name)) {
-      throw invalidTemplate();
+      throw templateValidationError();
     }
 
     const value = data[name];
     if (typeof value !== "string") {
-      throw invalidTemplate();
+      throw templateValidationError();
     }
 
     append(contentType === "text/html" ? escapeHtml(value) : value);
@@ -72,7 +73,7 @@ export function renderTemplate(
   }
 
   if (outputBytes === 0) {
-    throw invalidTemplate();
+    throw templateValidationError();
   }
   return parts.join("");
 }
@@ -84,11 +85,4 @@ function escapeHtml(value: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
-}
-
-function invalidTemplate(): FmailValidationError {
-  return new FmailValidationError(
-    "TEMPLATE_VALIDATION_ERROR",
-    "The template or template data is invalid.",
-  );
 }

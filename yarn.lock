@@ -1924,6 +1924,7 @@ __metadata:
     eslint: "npm:10.16.0"
     html-minifier-terser: "npm:7.2.0"
     jose: "npm:6.3.0"
+    liquidjs: "npm:10.31.0"
     mimetext: "npm:3.0.28"
     prettier: "npm:3.10.2"
     typescript: "npm:6.0.2"
@@ -2338,6 +2339,18 @@ __metadata:
     lightningcss-win32-x64-msvc:
       optional: true
   checksum: 10c0/ce1f8279fbae636dbf37fa6e7385d5f98ed881d72af3362f24afbd4685e19c1fcdfecf17e5dd77f2ebee3d0c23ade276230d85842d07292229a2cffba8ff20a3
+  languageName: node
+  linkType: hard
+
+"liquidjs@npm:10.31.0":
+  version: 10.31.0
+  resolution: "liquidjs@npm:10.31.0"
+  dependencies:
+    commander: "npm:^10.0.0"
+  bin:
+    liquid: bin/liquid.js
+    liquidjs: bin/liquid.js
+  checksum: 10c0/dd622a22fbdbfabe98454a61aac663497e48c90bc8b0debab6153f430ddd05ec399970be38b9d9ea231160c7dc13a5666923c254b4f831908037e7b36cbb5d1a
   languageName: node
   linkType: hard
 

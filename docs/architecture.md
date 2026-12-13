@@ -45,8 +45,10 @@ flowchart TD
 - `src/http/`: Cloudflare Access verification, multipart parsing, and HTTP response mapping.
 - `src/mx/`: MX resolver contract and DNS-over-HTTPS implementation.
 - `src/providers/`: AWS SES and Cloudflare Email adapters.
-- `src/storage/`: repository contract and D1 implementation.
-- `migrations/0001_initial.sql`: executable D1 schema.
+- `src/storage/`: repository contracts and D1 implementations.
+- `src/templates/`: LiquidJS adapter for stored-template rendering.
+- `migrations/0001_initial.sql`: executable send/attempt schema.
+- `migrations/0002_stored_templates.sql`: admin-managed stored-template schema.
 
 ## Components
 
@@ -61,7 +63,7 @@ Entrypoints only parse and authenticate transport input. They do not contain pro
 
 Owns one send use case. The pre-send stages are composed once in a static pipeline; delivery starts only after a prepared context leaves it:
 
-1. Normalize and validate the request, select exactly one body source, and render templates.
+1. Normalize and validate the request, select exactly one body source, and render inline or stored templates.
 2. Compute the HMAC fingerprint and canonical request hash from the final body.
 3. Enforce the sender and recipient allowlists.
 4. Check idempotency before DNS or suppression work.
@@ -208,9 +210,10 @@ Validation is performed before the first provider call:
 - allowed-sender identity check and optional recipient allowlist;
 - configuration checks for provider selection and quotas;
 - content-type check;
-- exactly-one-body-source check (`content`, or `template` with `templateData`);
-- flat `{{key}}` template rendering with string-only data, missing-variable rejection, and HTML escaping of inserted values;
-- template input, rendered-output, and placeholder-count limits;
+- exactly-one-body-source check (`content`, `template`, or `templateId`, each with the required data);
+- inline `{{key}}` rendering with string-only data and missing-variable rejection;
+- stored-template lookup, content-type match, Liquid rendering with nested data, denied `raw`/include/date filters, and HTML escaping;
+- template input, rendered-output, placeholder-count, depth, and render-limit guards;
 - header injection rejection;
 - filename and MIME validation;
 - total decoded size and per-attachment size;
@@ -220,7 +223,7 @@ No post-send bounce ingestion is in scope. MX and suppression checks run after t
 
 ## Storage
 
-D1 stores only:
+D1 stores send metadata plus admin-managed stored templates:
 
 - opaque send and attempt IDs;
 - HMACs of sender, recipient, idempotency key, request, and HTTP identity;
@@ -230,13 +233,14 @@ D1 stores only:
 - quota period, broker allocation, reservation state;
 - timestamps and expiry.
 
-It does not store the message body, rendered output, template, template data, subject, attachment, plaintext address, raw provider response, or credentials. See [`schema-plan.md`](schema-plan.md) and [`data-and-privacy.md`](data-and-privacy.md).
+For send requests it does not store the message body, rendered output, inline template, caller template data, subject, attachment, plaintext address, raw provider response, or credentials. The separate `stored_templates` table intentionally persists administrator-authored template content and content type; it has no caller data or rendered output. See [`schema-plan.md`](schema-plan.md) and [`data-and-privacy.md`](data-and-privacy.md).
 
 ## Security boundaries
 
 | Boundary                   | Control                                                                                               |
 | -------------------------- | ----------------------------------------------------------------------------------------------------- |
 | RPC caller to Worker       | Service Binding, explicit caller allowlist, no public route                                           |
+| Stored templates           | Admin-managed D1 only; no create/update/delete API; curated Liquid with denied escape/file/date tags  |
 | HTTP client to Worker      | Cloudflare Access JWT validation (except local dev bypass), disabled by default, platform rate limits |
 | Worker to AWS              | HTTPS, SigV4, least-privilege IAM, region from environment                                            |
 | Worker to Cloudflare Email | Restricted `send_email` binding, verified sender domain                                               |

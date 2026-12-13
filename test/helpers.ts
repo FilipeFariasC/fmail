@@ -1,11 +1,14 @@
 import type { AppConfig } from "../src/config";
 import type { Clock } from "../src/domain/clock";
 import type { IdGenerator } from "../src/domain/id";
+import type { TemplateRepository } from "../src/domain/template-repository";
 import type {
   Broker,
   NormalizedEmail,
   ProviderResult,
   SendEmailRequest,
+  StoredTemplate,
+  StoredTemplateSendEmailRequest,
   TemplateSendEmailRequest,
 } from "../src/domain/types";
 import type { MxResolver } from "../src/mx/resolver";
@@ -56,6 +59,21 @@ export function validTemplateInput(
     to: "recipient@example.net",
     subject: "Hello",
     template: "<p>Hello {{name}}</p>",
+    templateData: { name: "world" },
+    contentType: "text/html",
+    ...overrides,
+  };
+}
+
+export function validStoredTemplateInput(
+  overrides: Partial<StoredTemplateSendEmailRequest> = {},
+): StoredTemplateSendEmailRequest {
+  return {
+    idempotencyKey: "idempotency-key-123456",
+    from: "sender@example.com",
+    to: "recipient@example.net",
+    subject: "Hello",
+    templateId: "welcome",
     templateData: { name: "world" },
     contentType: "text/html",
     ...overrides,
@@ -138,6 +156,18 @@ export class FakeMxResolver implements MxResolver {
       throw this.result;
     }
     return this.result;
+  }
+}
+
+export class FakeTemplateRepository implements TemplateRepository {
+  private readonly templates = new Map<string, StoredTemplate>();
+
+  add(template: StoredTemplate): void {
+    this.templates.set(template.templateId, template);
+  }
+
+  async findById(templateId: string): Promise<StoredTemplate | null> {
+    return this.templates.get(templateId) ?? null;
   }
 }
 

@@ -293,6 +293,20 @@ wrangler d1 migrations list fmail-production --remote --env production
 
 Back up production before destructive schema changes.
 
+Both migrations also create `stored_templates`, the admin-managed Liquid
+template table. There is no public CRUD API; create or update rows with D1
+access. Example:
+
+```sh
+wrangler d1 execute fmail-staging --remote --env staging --command \
+  "INSERT INTO stored_templates (template_id, content, content_type, created_at, updated_at) VALUES ('welcome', '<p>Hello {{ name }}</p>', 'text/html', datetime('now'), datetime('now'));"
+```
+
+Use `--env production` and `fmail-production` for production. Stored templates
+support Liquid conditionals, loops, and statements with nested JSON data; the
+`raw`, include/layout/partial, and date/random constructs are rejected and HTML
+output is escaped.
+
 ## 11. Dry-run and deploy
 
 Validate staging first:

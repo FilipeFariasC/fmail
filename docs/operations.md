@@ -204,6 +204,26 @@ Alert on:
 
 Dashboards must use aggregate counts only. Do not add address, subject, content, template, template data, rendered output, or attachment dimensions.
 
+## Stored templates
+
+Stored templates are administrator-authored Liquid records in `stored_templates`.
+There is no public create/update/delete API; manage them with D1 access. Apply
+`0002_stored_templates.sql` before deploying code that accepts `templateId`.
+
+```sh
+wrangler d1 execute fmail-staging --remote --env staging --command \
+  "SELECT template_id, content_type, updated_at FROM stored_templates ORDER BY template_id;"
+```
+
+Use the production database and `--env production` for production. Templates may
+use conditionals, loops, and statements with nested JSON data. The `raw`
+tag/filter, include/layout/partial tags, and date/random filters are rejected;
+HTML output is escaped. Update a row to publish a new version, or delete it to
+make future lookups return `TEMPLATE_NOT_FOUND`. A failed lookup or render is
+terminal before any provider call and creates no send record. Do not store
+caller data or rendered output in `stored_templates`; the table is for curated
+template source only. There is no automatic retention deletion for this table.
+
 ## Deployment
 
 Before the first deploy, copy `wrangler.jsonc.example` to `wrangler.jsonc` and fill in the D1 IDs. The real file is gitignored.
@@ -272,6 +292,7 @@ Pipeline observability: the `bundle` log lists the resolved bindings, the artifa
 
 - Worker rollback: use `wrangler rollback --env <profile> <version-id> --message "<reason>"`, then verify a controlled send. Re-running an older deploy job may be blocked by **Prevent outdated deployment jobs**.
 - Pipeline rollback: the pipeline does not roll back schema or data; it only replaces the Worker script.
+- Stored-template rollback: restore the previous row content or delete the row. Existing send records are unaffected; a missing template returns `TEMPLATE_NOT_FOUND`.
 - Provider rollback: disable the provider through environment configuration.
 - Schema rollback: apply a compensating migration; do not edit applied migrations.
 - Data rollback: restore only from a verified backup with approval.

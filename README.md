@@ -61,15 +61,19 @@ Os campos abaixo são compartilhados entre RPC e HTTP. O contrato compartilhado 
 | `to`              | Sim         | Um destinatário no escopo inicial.           |
 | `subject`         | Sim         | Assunto do e-mail.                           |
 | `content`         | Condicional | Corpo em texto simples ou HTML; uma fonte.   |
-| `template`        | Condicional | Template literal com variáveis `{{key}}`.    |
-| `templateData`    | Condicional | Objeto de strings; obrigatório com template. |
+| `template`        | Condicional | Template inline com variáveis `{{key}}`.     |
+| `templateId`      | Condicional | ID de template Liquid armazenado; com dados. |
+| `templateData`    | Condicional | Objeto JSON; formato depende da fonte.       |
 | `contentType`     | Sim         | `text/plain` ou `text/html`.                 |
 | `attachment`      | Não         | Um anexo binário limitado.                   |
 
-Envie exatamente uma fonte de corpo: `content`, ou `template` junto com
-`templateData`. No HTTP, `templateData` é uma parte de texto contendo um objeto
-JSON. Variáveis ausentes, caminhos aninhados, diretivas e placeholders malformados
-são rejeitados antes do hash e do envio.
+Envie exatamente uma fonte de corpo: `content`, um `template` inline com
+`templateData` de strings, ou um `templateId` armazenado com `templateData` JSON
+aninhado. No HTTP, `templateData` é uma parte de texto contendo um objeto JSON.
+Templates armazenados são registros Liquid administrados no D1 e suportam
+condicionais, loops e statements; a tag/filtro `raw` e filtros de data/aleatórios
+são rejeitados. Variáveis ausentes, placeholders inline malformados e IDs
+desconhecidos falham antes do hash e do envio.
 
 O limite máximo de mensagem decodificada, incluindo anexo, é **20 MB** (`20_000_000` bytes). O AWS SES tem limite próprio de 10 MB; mensagens acima disso podem ser recusadas pelo SES e seguir para a Cloudflare, se ela estiver habilitada.
 
@@ -80,7 +84,7 @@ O limite máximo de mensagem decodificada, incluindo anexo, é **20 MB** (`20_00
 - Consulta MX do domínio de destino.
 - Consulta de listas de supressão conhecidas dos provedores.
 - Bloqueio de cabeçalhos com CR/LF, nomes de arquivo inseguros e tipos MIME perigosos.
-- Exatamente uma fonte de corpo; placeholders de template devem resolver e valores HTML inseridos são escapados.
+- Exatamente uma fonte de corpo; templates devem resolver, templates armazenados devem corresponder ao `contentType` e valores HTML inseridos são escapados.
 - Limite de tamanho total e por anexo.
 - Remetente restrito às identidades configuradas.
 
@@ -228,7 +232,7 @@ Segredos/configuração sensível: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
 1. Crie os bancos D1 e as identidades de envio separados; consulte a [receita de deploy](docs/deployment.md).
 2. Copie `wrangler.jsonc.example` para `wrangler.jsonc` (o arquivo é ignorado pelo Git) e substitua os IDs de D1 e os valores de cada ambiente.
 3. Configure os segredos de cada ambiente com `wrangler secret put --env <staging|production>`.
-4. Aplique as migrações: `mise run db-migrate-staging` e `mise run db-migrate-production`.
+4. Aplique as migrações: `mise run db-migrate-staging` e `mise run db-migrate-production` (inclui a tabela de templates armazenados).
 5. Valide o build: `mise run dry-run-staging` e `mise run dry-run-production`.
 6. Publique primeiro em staging: `mise run deploy-staging` ou execute o job manual `deploy:staging` no GitLab.
 7. Verifique o envio controlado e só então publique produção: `mise run deploy-production` ou execute o job manual `deploy:production`.
@@ -266,4 +270,5 @@ O projeto usa GitLab como fonte de verdade e GitHub como espelho, com `origin` c
 - O Cloudflare Email Service exige domínio de envio configurado e pode limitar destinatários conforme o plano.
 - `UNKNOWN` exige reconciliação manual e nunca é reenviado automaticamente.
 - O HTTP da produção permanece desabilitado por padrão; o staging é somente RPC até que o HTTP seja habilitado explicitamente atrás do Access.
+- Templates armazenados não têm API nem interface de gestão; administradores editam a tabela D1 diretamente.
 - Backup, retenção do provedor e revisão de privacidade ainda precisam ser concluídos.

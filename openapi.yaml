@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FMail HTTP API
-  version: 1.2.0
+  version: 1.3.0
   description: |
     Optional HTTP interface for FMail. It is disabled by default in every
     deployed profile; enable it per environment with Cloudflare Access
@@ -10,12 +10,14 @@ info:
     The canonical interface is the Service Binding RPC contract; this document
     mirrors the same send fields for HTTP clients.
 
-    The body source is exactly one of `content`, or `template` plus
-    `templateData`. Templates support flat `{{key}}` placeholders only and are
-    capped at 10,000 placeholders. When `contentType` is `text/html`,
-    substituted values are HTML-escaped; the template markup itself is not
-    sanitized or rewritten. Callers own template safety, including URL schemes
-    and placeholder placement in scripts, CSS, or event handlers.
+    The body source is exactly one of `content`, `template` plus
+    `templateData`, or `templateId` plus `templateData`. Inline templates
+    support flat `{{key}}` placeholders only and are capped at 10,000
+    placeholders. Stored templates are admin-managed Liquid templates in D1 and
+    support conditionals, loops, and statements with nested JSON data. HTML
+    output is escaped; the Liquid `raw` filter/tag and date/random filters are
+    rejected. Callers own template safety, including URL schemes and
+    placeholder placement in scripts, CSS, or event handlers.
 
     HTTP error responses use RFC 9457 Problem Details with the
     `application/problem+json` media type. FMail's error code and request ID are
@@ -90,8 +92,8 @@ paths:
                   type: string
                   minLength: 1
                   description: |
-                    Direct body. Provide exactly one body source: either content,
-                    or template with templateData.
+                    Direct body. Provide exactly one body source: content,
+                    template with templateData, or templateId with templateData.
                 template:
                   type: string
                   minLength: 1
@@ -100,14 +102,22 @@ paths:
                     placeholders with keys matching [A-Za-z_][A-Za-z0-9_]* are
                     supported. Missing variables, nested paths, directives, and
                     malformed placeholders are rejected.
+                templateId:
+                  type: string
+                  pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+                  description: |
+                    ID of an admin-managed stored Liquid template. Requires
+                    templateData. The stored template's contentType must match
+                    the request. Unknown IDs return 404 TEMPLATE_NOT_FOUND.
                 templateData:
                   type: string
                   description: |
-                    JSON object with flat string values. Required whenever
-                    template is present, even when the template has no
-                    placeholders; use {} for a placeholder-free template.
-                    Unreferenced keys are allowed. The JSON text part is parsed
-                    as an object, not uploaded as a file.
+                    JSON object. Required with template or templateId, even when
+                    the template has no variables; use {} in that case. For a
+                    literal template, values must be flat strings. For a stored
+                    template, nested objects, arrays, strings, finite numbers,
+                    booleans, and null are allowed. The JSON text part is parsed
+                    as an object, never uploaded as a file.
                 contentType:
                   type: string
                   enum:
@@ -128,13 +138,27 @@ paths:
                       - required:
                           - template
                       - required:
+                          - templateId
+                      - required:
                           - templateData
                 - required:
                     - template
                     - templateData
                   not:
-                    required:
-                      - content
+                    anyOf:
+                      - required:
+                          - content
+                      - required:
+                          - templateId
+                - required:
+                    - templateId
+                    - templateData
+                  not:
+                    anyOf:
+                      - required:
+                          - content
+                      - required:
+                          - template
       responses:
         "200":
           description: Email accepted by a provider.
@@ -169,7 +193,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "404":
-          description: HTTP interface disabled or route not found.
+          description: HTTP interface disabled, route not found, or stored template not found.
           content:
             application/problem+json:
               schema:
@@ -244,6 +268,7 @@ components:
       enum:
         - VALIDATION_ERROR
         - TEMPLATE_VALIDATION_ERROR
+        - TEMPLATE_NOT_FOUND
         - SENDER_NOT_ALLOWED
         - RECIPIENT_NOT_ALLOWED
         - RECIPIENT_SYNTAX

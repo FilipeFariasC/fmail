@@ -243,6 +243,23 @@ wrangler d1 migrations list fmail-production --remote --env production
 
 Back up production before destructive schema changes.
 
+### Stored templates
+
+Stored templates are administrator-authored Liquid records in D1; there is no
+public create/update/delete API. Apply both migrations before deploying code
+that accepts `templateId`. Example staging insert:
+
+```sh
+wrangler d1 execute fmail-staging --remote --env staging --command \
+  "INSERT INTO stored_templates (template_id, content, content_type, created_at, updated_at) VALUES ('welcome', '<p>Hello {{ name }}</p>', 'text/html', datetime('now'), datetime('now'));"
+```
+
+Use the production database and `--env production` for production. Supported
+Liquid features include conditionals, loops, and statements with nested JSON
+data. The `raw` tag/filter, include/layout/partial tags, and date/random filters
+are rejected. HTML output is escaped. Update a template by replacing its row;
+delete it when obsolete. A missing row returns `TEMPLATE_NOT_FOUND`.
+
 ## 8. Dry-run and deploy
 
 Validate staging first:
@@ -284,8 +301,9 @@ The GitLab pipeline performs the same dry runs in its `bundle` job and offers ma
 - A suppression lookup failure returns `ERROR` and does not send.
 - A provider timeout becomes `UNKNOWN` and does not fall back.
 - Idempotency prevents duplicate sends.
+- A `templateId` used by a caller exists in `stored_templates` with the matching `content_type`; an unknown ID returns `TEMPLATE_NOT_FOUND`.
 - Staging quota is 20; production quota is 300.
-- D1 records store broker, source, status, HMAC addresses, and domains, but no body, subject, or attachment.
+- D1 records store broker, source, status, HMAC addresses, and domains, but no caller body, subject, or attachment. Stored template source is the documented D1 exception.
 - Retention is six months and the Cron Trigger is present.
 - Cloud staging HTTP returns `404` while disabled; when enabled behind Access, it returns `401 ACCESS_UNAUTHORIZED` without a valid JWT and accepts a valid JWT. Production HTTP stays disabled.
 - Local `mise run dev-staging` accepts HTTP without Access and never uses the local bypass in a deployed profile.

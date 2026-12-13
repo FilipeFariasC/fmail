@@ -35,10 +35,16 @@ export async function parseMultipartSend(
   const subject = requiredString(form, "subject");
   const content = optionalString(form, "content");
   const template = optionalString(form, "template");
+  const templateId = optionalString(form, "templateId");
   const templateData = parseTemplateData(form);
   // Preserve the pre-template HTTP behavior for an empty direct body part.
   // When another body source is present, the domain reports the conflict.
-  if (content === "" && template === undefined && templateData === undefined) {
+  if (
+    content === "" &&
+    template === undefined &&
+    templateId === undefined &&
+    templateData === undefined
+  ) {
     throw new HttpError(400, "VALIDATION_ERROR", "Invalid multipart field: content.");
   }
   const contentTypeValue = requiredString(form, "contentType");
@@ -53,6 +59,7 @@ export async function parseMultipartSend(
     contentType: contentTypeValue,
     ...(content === undefined ? {} : { content }),
     ...(template === undefined ? {} : { template }),
+    ...(templateId === undefined ? {} : { templateId }),
     ...(templateData === undefined ? {} : { templateData }),
     ...(fromDisplayName === undefined ? {} : { fromDisplayName }),
     ...(attachment === undefined ? {} : { attachment }),

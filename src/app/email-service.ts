@@ -3,6 +3,8 @@ import { addMonths, quotaPeriod, type Clock } from "../domain/clock";
 import { errorResult, FmailValidationError } from "../domain/errors";
 import type { Hasher } from "../domain/hash";
 import type { IdGenerator } from "../domain/id";
+import type { TemplateRenderer } from "../domain/template-renderer";
+import type { TemplateRepository } from "../domain/template-repository";
 import type {
   Broker,
   FmailErrorCode,
@@ -12,7 +14,7 @@ import type {
   SendEmailResult,
   SendRecord,
 } from "../domain/types";
-import { parseSendEmailRequest } from "../domain/validation";
+import { parseSendEmailRequestWithTemplates } from "../domain/validation";
 import type { MxResolver } from "../mx/resolver";
 import type { EmailProvider } from "../providers/types";
 import type { SendRepository } from "../storage/repository";
@@ -21,6 +23,8 @@ import { continueWith, PreSendPipeline, terminal, type StageOutcome } from "./pr
 export interface EmailServiceDependencies {
   config: AppConfig;
   repository: SendRepository;
+  templates: TemplateRepository;
+  templateRenderer: TemplateRenderer;
   providers: EmailProvider[];
   hasher: Hasher;
   mxResolver: MxResolver;
@@ -76,9 +80,14 @@ export class EmailService {
     return this.deliver(outcome.value.fingerprint, outcome.value.source, outcome.value.requestId);
   }
 
-  private parse(context: SendContext): StageOutcome<ParsedSendContext> {
+  private async parse(context: SendContext): Promise<StageOutcome<ParsedSendContext>> {
     try {
-      const email = parseSendEmailRequest(context.input, this.deps.config.maxMessageBytes);
+      const email = await parseSendEmailRequestWithTemplates(
+        context.input,
+        this.deps.config.maxMessageBytes,
+        this.deps.templates,
+        this.deps.templateRenderer,
+      );
       return continueWith({ ...context, email });
     } catch (error) {
       if (error instanceof FmailValidationError) {

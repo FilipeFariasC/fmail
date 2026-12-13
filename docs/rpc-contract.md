@@ -174,7 +174,25 @@ interface TemplateSendEmailRequest {
   attachment?: EmailAttachment;
 }
 
-type SendEmailInput = SendEmailRequest | TemplateSendEmailRequest;
+type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+
+type TemplateData = Record<string, JsonValue>;
+
+// Stored templates are admin-managed Liquid records in D1. Callers supply the
+// ID and structured data; rendered content is derived inside FMail.
+interface StoredTemplateSendEmailRequest {
+  idempotencyKey: string;
+  from: string;
+  fromDisplayName?: string;
+  to: string;
+  subject: string;
+  templateId: string;
+  templateData: TemplateData;
+  contentType: ContentType;
+  attachment?: EmailAttachment;
+}
+
+type SendEmailInput = SendEmailRequest | TemplateSendEmailRequest | StoredTemplateSendEmailRequest;
 ```
 
 | Field             | Required    | Rules                                                                |
@@ -185,21 +203,24 @@ type SendEmailInput = SendEmailRequest | TemplateSendEmailRequest;
 | `to`              | Yes         | Exactly one valid address in v1.                                     |
 | `subject`         | Yes         | 1–255 characters; no CR/LF or control characters.                    |
 | `content`         | Conditional | Non-empty direct body; exactly one body source is required.          |
-| `template`        | Conditional | Literal plain-text or HTML template with `{{key}}` placeholders.     |
-| `templateData`    | Conditional | Flat string-valued object; required with `template`.                 |
-| `contentType`     | Yes         | `text/plain` or `text/html`.                                         |
+| `template`        | Conditional | Inline plain-text or HTML template with `{{key}}` placeholders.      |
+| `templateId`      | Conditional | Admin-managed stored Liquid template ID; requires `templateData`.    |
+| `templateData`    | Conditional | JSON object; flat strings for `template`, nested values for stored.  |
+| `contentType`     | Yes         | `text/plain` or `text/html`; must match a stored template.           |
 | `attachment`      | No          | One binary attachment; filename and MIME type are required.          |
 
 Additional request rules:
 
-- Exactly one body source is required: either `content`, or `template` with
-  `templateData`. Sending neither, both, `template` without `templateData`, or
-  `templateData` without `template` returns `ERROR` with
+- Exactly one body source is required: `content`, `template` with
+  `templateData`, or `templateId` with `templateData`. Sending none, more than
+  one, a template without data, or data without a template returns `ERROR` with
   `TEMPLATE_VALIDATION_ERROR`.
-- `templateData` is always required with `template`, even when the template has
-  no placeholders; use `{}` in that case. It is a structured-clone plain object
-  with string values only. Numbers, booleans, `null`, arrays, nested objects,
-  and non-plain objects are rejected.
+- `templateData` is always required with `template` or `templateId`, even when
+  the template has no variables; use `{}` in that case. For an inline
+  `template`, it is a structured-clone plain object with string values only.
+  For `templateId`, it may contain nested objects, arrays, strings, finite
+  numbers, booleans, and null; functions, symbols, bigints, non-finite numbers,
+  class instances, and circular references are rejected.
 - Unknown fields are rejected. Do not send transport metadata, provider names,
   source kinds, or caller identities; FMail sets those itself.
 - Addresses are normalized to lowercase. The sender and recipient are
@@ -212,25 +233,32 @@ Additional request rules:
 - The decoded total size of all text fields plus the attachment must not exceed
   `MAX_MESSAGE_BYTES` (20 MB by default). The attachment alone is also bounded
   by the same limit.
-- Placeholders are exactly `{{key}}` with keys matching
+- Inline template placeholders are exactly `{{key}}` with keys matching
   `[A-Za-z_][A-Za-z0-9_]*`. Missing variables, nested paths, directives, and
-  malformed or unclosed placeholders are rejected before hashing or sending; the
-  rendered body must be non-empty. Unreferenced data properties are allowed.
-- For `text/plain`, values are inserted literally. For `text/html`, only the
-  inserted values are escaped (`&`, `<`, `>`, `"`, `'`); the template markup is
-  not sanitized or rewritten. Escaping is not context-aware sanitization:
-  callers must supply a safe template, validate URL-valued placeholders (for
-  example, require HTTPS), and avoid scripts, CSS, and event-handler contexts.
+  malformed or unclosed placeholders are rejected before hashing or sending.
+  Inline templates are capped at 10,000 placeholders.
+- Stored templates use Liquid conditionals, loops, and statements. Missing
+  variables and unknown filters fail closed. An unknown `templateId` returns
+  `TEMPLATE_NOT_FOUND`; a content-type mismatch or render failure returns
+  `TEMPLATE_VALIDATION_ERROR`. Stored templates are admin-managed D1 content;
+  there is no RPC create/update/delete method.
+- Stored HTML templates escape all output. The Liquid `raw` tag/filter and
+  date/random filters are rejected, so rendering is deterministic and cannot
+  bypass escaping. Callers and template authors must still validate URL values
+  and avoid scripts, CSS, and event-handler contexts.
+- For `text/plain`, values are inserted literally. For `text/html`, inserted
+  values are escaped; the template markup itself is not sanitized or rewritten.
 - Rendering runs before the canonical request hash, so providers receive only
-  the final normalized body and a template and direct content with the same
-  rendered body are the same idempotent request.
-- Inserted values are not re-scanned for placeholders; a value that contains
-  `{{...}}` is inserted literally.
-- Templates are capped at 10,000 placeholders. Raw template input, the rendered
-  body, and the aggregate message are each bounded by `MAX_MESSAGE_BYTES`.
-  Exceeding any bound returns `ERROR` with `PAYLOAD_TOO_LARGE`.
-- Raw templates, template data, and rendered bodies are excluded from D1 and
-  logs.
+  the final normalized body and a stored template, inline template, or direct
+  content with the same rendered body are the same idempotent request.
+- Inserted values are not re-scanned for placeholders.
+- Inline template input, the rendered body, and the aggregate message are each
+  bounded by `MAX_MESSAGE_BYTES`; stored template input/output use the same
+  limits plus Liquid parse/render safeguards. Exceeding a bound returns `ERROR`
+  with `PAYLOAD_TOO_LARGE`.
+- Inline templates, caller-supplied template data, rendered bodies, and subjects
+  are excluded from D1 and logs. Admin-managed stored template content and IDs
+  are persisted in D1; caller data and rendered output are not.
 
 ## Result
 
@@ -242,6 +270,7 @@ type SendStatus = "PENDING" | "SENT" | "FAILED" | "UNKNOWN" | "ERROR";
 type FmailErrorCode =
   | "VALIDATION_ERROR"
   | "TEMPLATE_VALIDATION_ERROR"
+  | "TEMPLATE_NOT_FOUND"
   | "SENDER_NOT_ALLOWED"
   | "RECIPIENT_NOT_ALLOWED"
   | "RECIPIENT_SYNTAX"
@@ -292,6 +321,7 @@ validation failed before a record could be created.
 | --------------------------- | --------- | ------------------------------------------------------------------------- |
 | `VALIDATION_ERROR`          | RPC, HTTP | Malformed or missing request fields.                                      |
 | `TEMPLATE_VALIDATION_ERROR` | RPC, HTTP | Invalid body source, template, or template data; HTTP maps this to `400`. |
+| `TEMPLATE_NOT_FOUND`        | RPC, HTTP | Stored template ID does not exist; HTTP maps this to `404`.               |
 | `SENDER_NOT_ALLOWED`        | RPC, HTTP | Sender is not in `ALLOWED_SENDERS`.                                       |
 | `RECIPIENT_NOT_ALLOWED`     | RPC, HTTP | Recipient is not in the environment allowlist.                            |
 | `RECIPIENT_SYNTAX`          | RPC, HTTP | Recipient address is syntactically invalid.                               |
@@ -386,9 +416,11 @@ Do not send class instances, functions, or objects with custom prototypes.
   cannot override the source, broker, or identity through the request body.
 - Input validation, sender and recipient allowlists, MX checks, suppression
   checks, quota, and idempotency are enforced for RPC exactly as for HTTP.
-- Template rendering performs own-property string lookup only. It does not merge
-  context objects, resolve prototype or nested paths, evaluate expressions, load
-  code or modules, or perform filesystem or network access.
+- Inline template rendering performs own-property string lookup only and does
+  not resolve nested paths. Stored Liquid templates resolve nested JSON paths
+  and support conditionals/loops, but do not load code or modules, access the
+  filesystem or network, or use includes/layouts/partials; `raw` and
+  date/random filters are rejected.
 - Never put credentials, tokens, or secrets in the request. FMail does not log
   request bodies, templates, template data, rendered output, addresses,
   subjects, attachments, or raw provider responses.
@@ -397,12 +429,14 @@ Do not send class instances, functions, or objects with custom prototypes.
 
 ## Compatibility and versioning
 
-The contract version is `1.1.0`.
+The contract version is `1.3.0`.
 
-- Version `1.1.0` adds the optional `template`/`templateData` body source. It is
-  additive: existing `content` callers are unchanged.
+- Version `1.1.0` adds the optional inline `template`/`templateData` body
+  source.
 - HTTP API version `1.2.0` changes only the HTTP error body to RFC 9457 Problem
-  Details. RPC results and error codes are unchanged.
+  Details.
+- Version `1.3.0` adds admin-managed stored Liquid templates via `templateId`
+  and the `TEMPLATE_NOT_FOUND` error. Inline and direct callers are unchanged.
 - Additive optional fields may be introduced in a backward-compatible way. FMail
   rejects unknown fields, so a caller must not send a field until the target
   Worker accepts it. Deploy the callee Worker before callers use template fields.

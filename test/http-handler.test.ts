@@ -26,6 +26,14 @@ function templateForm(): FormData {
   return data;
 }
 
+function storedTemplateForm(): FormData {
+  const data = form();
+  data.delete("content");
+  data.set("templateId", "welcome");
+  data.set("templateData", JSON.stringify({ user: { name: "Ada" }, items: [1, 2] }));
+  return data;
+}
+
 describe("handleHttp", () => {
   it("fails closed when HTTP is disabled", async () => {
     const response = await handleHttp(
@@ -154,6 +162,71 @@ describe("handleHttp", () => {
     );
 
     expect(response.status).toBe(400);
+  });
+
+  it("passes stored template fields to the email service", async () => {
+    let input: unknown = null;
+    const response = await handleHttp(
+      new Request("https://example.com/send", { method: "POST", body: storedTemplateForm() }),
+      {
+        config: serviceConfig({
+          environment: "local",
+          httpEnabled: true,
+          localHttpAuthBypass: true,
+        }),
+        emailService: {
+          send: async (value, _source, requestId = "request-1") => {
+            input = value;
+            return {
+              sendId: "send-1",
+              status: "SENT",
+              broker: "aws-ses",
+              requestId,
+              duplicate: false,
+            };
+          },
+        },
+        accessVerifier: new LocalAccessVerifier(),
+        hasher: new Hasher(hashKey),
+        ids: new SequentialIds(),
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(input).toMatchObject({
+      templateId: "welcome",
+      templateData: { user: { name: "Ada" }, items: [1, 2] },
+    });
+    expect(input).not.toHaveProperty("content");
+    expect(input).not.toHaveProperty("template");
+  });
+
+  it("maps template not found errors to 404", async () => {
+    const response = await handleHttp(
+      new Request("https://example.com/send", { method: "POST", body: storedTemplateForm() }),
+      {
+        config: serviceConfig({
+          environment: "local",
+          httpEnabled: true,
+          localHttpAuthBypass: true,
+        }),
+        emailService: {
+          send: async (_input, _source, requestId = "request-1") => ({
+            sendId: null,
+            status: "ERROR",
+            broker: null,
+            errorCode: "TEMPLATE_NOT_FOUND",
+            requestId,
+            duplicate: false,
+          }),
+        },
+        accessVerifier: new LocalAccessVerifier(),
+        hasher: new Hasher(hashKey),
+        ids: new SequentialIds(),
+      },
+    );
+
+    expect(response.status).toBe(404);
   });
 
   it("passes the Access identity hash and returns a successful result", async () => {

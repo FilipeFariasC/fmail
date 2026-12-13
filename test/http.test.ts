@@ -21,6 +21,14 @@ function templateForm(): FormData {
   return form;
 }
 
+function storedTemplateForm(): FormData {
+  const form = sendForm();
+  form.delete("content");
+  form.set("templateId", "welcome");
+  form.set("templateData", JSON.stringify({ user: { name: "Ada" }, items: [1, 2] }));
+  return form;
+}
+
 describe("parseMultipartSend", () => {
   it("maps multipart fields and an attachment", async () => {
     const form = sendForm();
@@ -104,6 +112,23 @@ describe("parseMultipartSend", () => {
       contentType: "text/plain",
     });
     expect(parsed).not.toHaveProperty("content");
+  });
+
+  it("maps stored template fields with nested data", async () => {
+    const request = new Request("https://example.com/send", {
+      method: "POST",
+      body: storedTemplateForm(),
+    });
+
+    const parsed = await parseMultipartSend(request, 20_000_000);
+
+    expect(parsed).toMatchObject({
+      templateId: "welcome",
+      templateData: { user: { name: "Ada" }, items: [1, 2] },
+      contentType: "text/plain",
+    });
+    expect(parsed).not.toHaveProperty("content");
+    expect(parsed).not.toHaveProperty("template");
   });
 
   it("rejects template data sent as a file part", async () => {

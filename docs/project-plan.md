@@ -17,8 +17,9 @@ Build FMail: a small Cloudflare Worker that sends one email per request through 
 ## Non-goals
 
 - Campaigns, marketing automation, scheduling, or bulk delivery.
-- Named or stored templates, conditionals, loops, partials, and nested paths.
-  Flat literal `{{key}}` substitution is supported.
+- Public template CRUD, a template management UI, partials/layouts/includes, and
+  arbitrary custom filters. Stored templates are admin-managed D1 records;
+  Liquid conditionals, loops, and statements are supported.
 - Inbound email routing or post-send bounce ingestion.
 - A user interface.
 - A general-purpose SMTP relay.
@@ -58,41 +59,42 @@ Build FMail: a small Cloudflare Worker that sends one email per request through 
 10. Known suppression lookup failure produces `ERROR` and blocks sending.
 11. Sender and recipient addresses are HMAC-hashed; domains are stored in plaintext.
 12. The deployed HTTP source identity is derived from a validated Cloudflare Access JWT; local development uses an explicit environment-gated bypass.
-13. D1 stores metadata only.
+13. D1 stores send metadata and admin-managed stored templates; caller message content and rendered output are not stored.
 14. GitLab is the primary remote and GitHub is the mirror; both are configured.
 15. Staging and production use separate Workers, D1 databases, sender identities, secrets, API tokens, and quotas.
 16. Each environment may reference its own optional SES configuration set.
-17. Templates are literal request bodies with flat `{{key}}` substitution, string-only data, and escape-only HTML values. Rendering is deterministic, runs before idempotency hashing, and does not support conditionals, loops, partials, nested paths, or sanitization.
+17. Inline templates use flat `{{key}}` substitution with string-only data. Stored templates are admin-managed Liquid records addressed by `templateId`, with nested JSON data, conditionals, loops, and statements. HTML output is escaped; `raw`, include/layout/partial, and date/random constructs are rejected. Rendering is deterministic, runs before idempotency hashing, and is not a sanitizer.
 
 ## Acceptance criteria
 
-| ID    | Criterion                                                                          | Verification level    |
-| ----- | ---------------------------------------------------------------------------------- | --------------------- |
-| AC-01 | RPC and HTTP normalize to one request contract.                                    | Contract test         |
-| AC-02 | Required fields are enforced and optional fields remain optional.                  | Unit test             |
-| AC-03 | `contentType` accepts only `text/plain` and `text/html`.                           | Unit test             |
-| AC-04 | `from` must match configured sender identities.                                    | Unit/integration      |
-| AC-05 | Syntax, MX, MIME, size, and suppression checks run before provider calls.          | Unit/integration      |
-| AC-06 | Suppression lookup failure records `ERROR` and does not send.                      | Integration           |
-| AC-07 | Disabled providers are skipped.                                                    | Unit test             |
-| AC-08 | At least one valid provider is required.                                           | Config test           |
-| AC-09 | Active-provider weights normalize to the global quota.                             | Unit test             |
-| AC-10 | AWS-only production receives the full 300 allocation.                              | Unit test             |
-| AC-11 | Only successful sends consume quota.                                               | D1 integration        |
-| AC-12 | Failed reservations are released.                                                  | D1 integration        |
-| AC-13 | Unknown results hold reservations without counting as success.                     | D1 integration        |
-| AC-14 | Definite failure falls through to the next provider.                               | Integration           |
-| AC-15 | Success terminates the chain.                                                      | Integration           |
-| AC-16 | Timeout does not fall through and remains `UNKNOWN`.                               | Integration           |
-| AC-17 | Duplicate idempotency key returns the existing result.                             | Integration           |
-| AC-18 | Same key with a different request hash is rejected.                                | Integration           |
-| AC-19 | RPC records `internal`; HTTP records `http` and the Access identity HMAC.          | Integration           |
-| AC-20 | D1 contains no raw addresses, bodies, subjects, attachments, or provider payloads. | Integration/redaction |
-| AC-21 | Records older than six months are deleted.                                         | D1 integration        |
-| AC-22 | `AWS_SES_REGION` is read from the Cloudflare environment.                          | Config test           |
-| AC-23 | HTTP is disabled by default and rejects unauthenticated requests when enabled.     | Integration           |
-| AC-24 | 20 MB total and per-attachment limits are enforced.                                | Unit/integration      |
-| AC-25 | Exactly one body source is accepted; templates render before hashing and sending.  | Unit/integration      |
+| ID    | Criterion                                                                                                                                     | Verification level    |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| AC-01 | RPC and HTTP normalize to one request contract.                                                                                               | Contract test         |
+| AC-02 | Required fields are enforced and optional fields remain optional.                                                                             | Unit test             |
+| AC-03 | `contentType` accepts only `text/plain` and `text/html`.                                                                                      | Unit test             |
+| AC-04 | `from` must match configured sender identities.                                                                                               | Unit/integration      |
+| AC-05 | Syntax, MX, MIME, size, and suppression checks run before provider calls.                                                                     | Unit/integration      |
+| AC-06 | Suppression lookup failure records `ERROR` and does not send.                                                                                 | Integration           |
+| AC-07 | Disabled providers are skipped.                                                                                                               | Unit test             |
+| AC-08 | At least one valid provider is required.                                                                                                      | Config test           |
+| AC-09 | Active-provider weights normalize to the global quota.                                                                                        | Unit test             |
+| AC-10 | AWS-only production receives the full 300 allocation.                                                                                         | Unit test             |
+| AC-11 | Only successful sends consume quota.                                                                                                          | D1 integration        |
+| AC-12 | Failed reservations are released.                                                                                                             | D1 integration        |
+| AC-13 | Unknown results hold reservations without counting as success.                                                                                | D1 integration        |
+| AC-14 | Definite failure falls through to the next provider.                                                                                          | Integration           |
+| AC-15 | Success terminates the chain.                                                                                                                 | Integration           |
+| AC-16 | Timeout does not fall through and remains `UNKNOWN`.                                                                                          | Integration           |
+| AC-17 | Duplicate idempotency key returns the existing result.                                                                                        | Integration           |
+| AC-18 | Same key with a different request hash is rejected.                                                                                           | Integration           |
+| AC-19 | RPC records `internal`; HTTP records `http` and the Access identity HMAC.                                                                     | Integration           |
+| AC-20 | D1 contains no raw addresses, caller bodies, subjects, attachments, or provider payloads; stored template source is the documented exception. | Integration/redaction |
+| AC-21 | Records older than six months are deleted.                                                                                                    | D1 integration        |
+| AC-22 | `AWS_SES_REGION` is read from the Cloudflare environment.                                                                                     | Config test           |
+| AC-23 | HTTP is disabled by default and rejects unauthenticated requests when enabled.                                                                | Integration           |
+| AC-24 | 20 MB total and per-attachment limits are enforced.                                                                                           | Unit/integration      |
+| AC-25 | Exactly one body source is accepted; templates render before hashing and sending.                                                             | Unit/integration      |
+| AC-26 | Stored templates resolve by ID, enforce content type, render bounded Liquid, and fail closed when missing or invalid.                         | Unit/integration      |
 
 ## Architecture summary
 

@@ -24,6 +24,7 @@ describe("toHttpResponse", () => {
     ["ERROR", "RECIPIENT_NOT_ALLOWED", 403],
     ["ERROR", "PAYLOAD_TOO_LARGE", 413],
     ["ERROR", "TEMPLATE_VALIDATION_ERROR", 400],
+    ["ERROR", "TEMPLATE_NOT_FOUND", 404],
     ["ERROR", "CONFIGURATION_ERROR", 500],
     ["FAILED", "PROVIDER_REJECTED", 503],
   ] as const)("maps %s/%s to %i", (status, code, expected) => {

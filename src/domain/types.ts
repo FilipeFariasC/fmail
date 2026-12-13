@@ -13,6 +13,7 @@ export type AttemptStatus = "ACCEPTED" | "REJECTED" | "AMBIGUOUS";
 export type FmailErrorCode =
   | "VALIDATION_ERROR"
   | "TEMPLATE_VALIDATION_ERROR"
+  | "TEMPLATE_NOT_FOUND"
   | "SENDER_NOT_ALLOWED"
   | "RECIPIENT_NOT_ALLOWED"
   | "RECIPIENT_SYNTAX"
@@ -55,7 +56,28 @@ export interface TemplateSendEmailRequest extends Omit<SendEmailRequest, "conten
   templateData: Record<string, string>;
 }
 
-export type SendEmailInput = SendEmailRequest | TemplateSendEmailRequest;
+export type JsonValue =
+  string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+
+export type TemplateData = Record<string, JsonValue>;
+
+// Stored Liquid templates are admin-managed D1 records. Callers supply only the
+// ID and structured data; the rendered body is derived inside FMail.
+export interface StoredTemplateSendEmailRequest extends Omit<SendEmailRequest, "content"> {
+  templateId: string;
+  templateData: TemplateData;
+}
+
+export type SendEmailInput =
+  SendEmailRequest | TemplateSendEmailRequest | StoredTemplateSendEmailRequest;
+
+export interface StoredTemplate {
+  templateId: string;
+  content: string;
+  contentType: ContentType;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface NormalizedEmail extends SendEmailRequest {
   fromDomain: string;

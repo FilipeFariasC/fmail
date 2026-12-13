@@ -2,13 +2,18 @@ import { z } from "zod";
 import { textByteLength } from "./encoding";
 import { FmailValidationError } from "./errors";
 import { renderTemplate } from "./template";
-import type { EmailAttachment, FmailErrorCode, NormalizedEmail } from "./types";
+import { parseStoredTemplateData } from "./template-data";
+import { templateNotFoundError, templateValidationError } from "./template-errors";
+import type { TemplateRenderer } from "./template-renderer";
+import type { TemplateRepository } from "./template-repository";
+import type { EmailAttachment, FmailErrorCode, NormalizedEmail, TemplateData } from "./types";
 
 // Control characters are rejected deliberately to prevent header injection.
 // eslint-disable-next-line no-control-regex
 const controlCharacters = /[\u0000-\u001F\u007F]/;
 const mimeTypePattern = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/i;
 const idempotencyPattern = /^[\x21-\x7E]{16,128}$/;
+const templateIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 const blockedExtensions = new Set([
   "bat",
@@ -87,6 +92,7 @@ const requestSchema = z
     content: z.string().optional(),
     contentType: z.enum(["text/plain", "text/html"]),
     template: z.string().min(1).optional(),
+    templateId: z.string().regex(templateIdPattern).optional(),
     templateData: z.unknown().optional(),
     attachment: attachmentSchema.optional(),
   })
@@ -94,34 +100,36 @@ const requestSchema = z
   .superRefine((value, context) => {
     const hasContent = value.content !== undefined;
     const hasTemplate = value.template !== undefined;
+    const hasTemplateId = value.templateId !== undefined;
     const hasTemplateData = value.templateData !== undefined;
+    const sourceCount = [hasContent, hasTemplate, hasTemplateId].filter(Boolean).length;
 
-    if (hasContent && (hasTemplate || hasTemplateData)) {
+    if (sourceCount !== 1) {
       context.addIssue({
         code: "custom",
         path: ["template"],
-        message: "Use content or template with templateData, not both.",
+        message: "Use exactly one body source: content, template, or templateId.",
       });
       return;
     }
-    if (!hasContent && !hasTemplate) {
-      context.addIssue({
-        code: "custom",
-        path: ["template"],
-        message: "A body source is required.",
-      });
-      return;
-    }
-    if (hasTemplate && !hasTemplateData) {
+    if ((hasTemplate || hasTemplateId) && !hasTemplateData) {
       context.addIssue({
         code: "custom",
         path: ["templateData"],
-        message: "Template data is required with a template.",
+        message: "Template data is required with a template or templateId.",
       });
       return;
     }
-    // An empty direct body keeps the legacy validation behavior; when a
-    // template is also present the body-source conflict above wins.
+    if (hasContent && hasTemplateData) {
+      context.addIssue({
+        code: "custom",
+        path: ["templateData"],
+        message: "Template data is only valid with a template or templateId.",
+      });
+      return;
+    }
+    // An empty direct body keeps the legacy validation behavior; when another
+    // source is present the body-source conflict above wins.
     if (value.content === "") {
       context.addIssue({
         code: "custom",
@@ -131,17 +139,18 @@ const requestSchema = z
     }
   });
 
-const templateDataSchema = z.record(z.string(), z.string());
+type ParsedRequest = {
+  request: z.infer<typeof requestSchema>;
+  from: string;
+  to: string;
+};
 
-// Kept separate so any malformed shape, including a non-object root, maps to
-// the template error code instead of the generic validation code.
-function parseTemplateData(input: unknown): Record<string, string> {
-  const parsed = templateDataSchema.safeParse(input);
-  if (!parsed.success) {
-    throw templateError();
-  }
-  return parsed.data;
-}
+type BodySource =
+  | { kind: "content"; content: string }
+  | { kind: "literal"; template: string; data: Record<string, string> }
+  | { kind: "stored"; templateId: string; data: TemplateData };
+
+const flatTemplateDataSchema = z.record(z.string(), z.string());
 
 export function normalizeEmail(address: string): string {
   return address.trim().toLowerCase();
@@ -153,47 +162,131 @@ export function domainFromEmail(address: string): string {
 }
 
 export function parseSendEmailRequest(input: unknown, maxBytes: number): NormalizedEmail {
+  const parsed = parseRequest(input, maxBytes);
+  const body = parseBodySource(parsed.request);
+
+  if (body.kind === "stored") {
+    // Stored templates require the asynchronous repository + renderer path.
+    throw templateValidationError();
+  }
+
+  return buildEmail(parsed, renderSynchronousBody(body, parsed, maxBytes), maxBytes);
+}
+
+export async function parseSendEmailRequestWithTemplates(
+  input: unknown,
+  maxBytes: number,
+  templates: TemplateRepository,
+  renderer: TemplateRenderer,
+): Promise<NormalizedEmail> {
+  const parsed = parseRequest(input, maxBytes);
+  const body = parseBodySource(parsed.request);
+  const content =
+    body.kind === "stored"
+      ? await renderStoredBody(body, parsed, templates, renderer, maxBytes)
+      : renderSynchronousBody(body, parsed, maxBytes);
+
+  return buildEmail(parsed, content, maxBytes);
+}
+
+function parseRequest(input: unknown, maxBytes: number): ParsedRequest {
   const parsed = requestSchema.safeParse(input);
 
   if (!parsed.success) {
     const field = parsed.error.issues[0]?.path[0];
-    if (field === "template" || field === "templateData") {
-      throw templateError();
+    if (field === "template" || field === "templateId" || field === "templateData") {
+      throw templateValidationError();
     }
     const code: FmailErrorCode = field === "to" ? "RECIPIENT_SYNTAX" : "VALIDATION_ERROR";
     throw new FmailValidationError(code, "The email request is invalid.");
   }
 
   const request = parsed.data;
-  const from = normalizeEmail(request.from);
-  const to = normalizeEmail(request.to);
-
   if (request.attachment) {
     validateAttachment(request.attachment, maxBytes);
   }
 
-  let content: string;
+  return {
+    request,
+    from: normalizeEmail(request.from),
+    to: normalizeEmail(request.to),
+  };
+}
+
+function parseBodySource(request: z.infer<typeof requestSchema>): BodySource {
+  if (request.templateId !== undefined) {
+    return {
+      kind: "stored",
+      templateId: request.templateId,
+      data: parseStoredTemplateData(request.templateData),
+    };
+  }
   if (request.template !== undefined) {
-    const templateData = parseTemplateData(request.templateData);
-    validateTemplateInputSize(request.template, templateData, maxBytes);
-    content = renderTemplate(request.template, templateData, request.contentType, maxBytes);
-  } else if (request.content !== undefined) {
-    content = request.content;
-  } else {
-    throw templateError();
+    return {
+      kind: "literal",
+      template: request.template,
+      data: parseFlatTemplateData(request.templateData),
+    };
+  }
+  if (request.content !== undefined) {
+    return { kind: "content", content: request.content };
+  }
+  throw templateValidationError();
+}
+
+function parseFlatTemplateData(input: unknown): Record<string, string> {
+  const parsed = flatTemplateDataSchema.safeParse(input);
+  if (!parsed.success) {
+    throw templateValidationError();
+  }
+  return parsed.data;
+}
+
+async function renderStoredBody(
+  body: Extract<BodySource, { kind: "stored" }>,
+  parsed: ParsedRequest,
+  templates: TemplateRepository,
+  renderer: TemplateRenderer,
+  maxBytes: number,
+): Promise<string> {
+  const stored = await templates.findById(body.templateId);
+  if (!stored) {
+    throw templateNotFoundError();
+  }
+  if (stored.contentType !== parsed.request.contentType) {
+    throw templateValidationError();
   }
 
+  validateStoredTemplateInputSize(stored.content, body.data, maxBytes);
+  return renderer.render(stored.content, stored.contentType, body.data, maxBytes);
+}
+
+function renderSynchronousBody(
+  body: Exclude<BodySource, { kind: "stored" }>,
+  parsed: ParsedRequest,
+  maxBytes: number,
+): string {
+  if (body.kind === "content") {
+    return body.content;
+  }
+
+  validateLiteralTemplateInputSize(body.template, body.data, maxBytes);
+  return renderTemplate(body.template, body.data, parsed.request.contentType, maxBytes);
+}
+
+function buildEmail(parsed: ParsedRequest, content: string, maxBytes: number): NormalizedEmail {
+  const request = parsed.request;
   const email: NormalizedEmail = {
     idempotencyKey: request.idempotencyKey,
-    from,
-    to,
+    from: parsed.from,
+    to: parsed.to,
     subject: request.subject,
     content,
     contentType: request.contentType,
     ...(request.fromDisplayName === undefined ? {} : { fromDisplayName: request.fromDisplayName }),
     ...(request.attachment === undefined ? {} : { attachment: request.attachment }),
-    fromDomain: domainFromEmail(from),
-    toDomain: domainFromEmail(to),
+    fromDomain: domainFromEmail(parsed.from),
+    toDomain: domainFromEmail(parsed.to),
   };
 
   validateTotalSize(email, maxBytes);
@@ -228,7 +321,7 @@ function validateTotalSize(request: NormalizedEmail, maxBytes: number): void {
   }
 }
 
-function validateTemplateInputSize(
+function validateLiteralTemplateInputSize(
   template: string,
   templateData: Record<string, string>,
   maxBytes: number,
@@ -242,9 +335,19 @@ function validateTemplateInputSize(
   }
 }
 
-function templateError(): FmailValidationError {
-  return new FmailValidationError(
-    "TEMPLATE_VALIDATION_ERROR",
-    "The template or template data is invalid.",
-  );
+function validateStoredTemplateInputSize(content: string, data: unknown, maxBytes: number): void {
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(data);
+  } catch {
+    throw templateValidationError();
+  }
+
+  const bytes = textByteLength(content) + textByteLength(serialized);
+  if (bytes > maxBytes) {
+    throw new FmailValidationError(
+      "PAYLOAD_TOO_LARGE",
+      "The template input exceeds the size limit.",
+    );
+  }
 }

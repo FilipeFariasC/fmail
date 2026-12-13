@@ -58,8 +58,10 @@ per profile. Never reuse staging secrets in production.
 ## D1 migrations
 
 Schema changes are applied per environment, separately from Worker deploys and
-renames. `mise run db-migrate-staging` and `mise run db-migrate-production`
-target the remote D1 databases with the matching Wrangler environment;
+renames. The migrations create send/attempt metadata plus the admin-managed
+`stored_templates` table. `mise run db-migrate-staging` and
+`mise run db-migrate-production` target the remote D1 databases with the
+matching Wrangler environment;
 `mise run db-migrate-local` and `mise run db-migrate-staging-local` target local
 D1. Confirm the database name in the output and verify applied migrations with:
 

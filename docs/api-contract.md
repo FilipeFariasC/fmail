@@ -2,7 +2,7 @@
 
 ## Contract version
 
-Version `1.2.0`. RPC and HTTP must use the same normalized request and result types. Transport-specific parsing belongs at the boundary; domain policy belongs in the application service. Version `1.1.0` added the optional template body source as a backward-compatible, additive change; existing `content` requests are unchanged. Version `1.2.0` changes HTTP error responses to RFC 9457 Problem Details; request fields, RPC results, and error codes are unchanged.
+Version `1.3.0`. RPC and HTTP must use the same normalized request and result types. Transport-specific parsing belongs at the boundary; domain policy belongs in the application service. Version `1.1.0` added the inline template body source. Version `1.2.0` moved HTTP errors to RFC 9457 Problem Details. Version `1.3.0` adds admin-managed stored Liquid templates via `templateId`; request/result fields and error codes remain backward compatible except for the new `TEMPLATE_NOT_FOUND` code.
 
 ## Shared types
 
@@ -43,7 +43,25 @@ interface TemplateSendEmailRequest {
   attachment?: EmailAttachment;
 }
 
-type SendEmailInput = SendEmailRequest | TemplateSendEmailRequest;
+type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+
+type TemplateData = Record<string, JsonValue>;
+
+// Stored templates are admin-managed Liquid records in D1. Callers supply the
+// ID and structured data; rendered content is derived inside FMail.
+interface StoredTemplateSendEmailRequest {
+  idempotencyKey: string;
+  from: string;
+  fromDisplayName?: string;
+  to: string;
+  subject: string;
+  templateId: string;
+  templateData: TemplateData;
+  contentType: ContentType;
+  attachment?: EmailAttachment;
+}
+
+type SendEmailInput = SendEmailRequest | TemplateSendEmailRequest | StoredTemplateSendEmailRequest;
 
 interface SendEmailResult {
   sendId: string | null;
@@ -58,6 +76,7 @@ interface SendEmailResult {
 type FmailErrorCode =
   | "VALIDATION_ERROR"
   | "TEMPLATE_VALIDATION_ERROR"
+  | "TEMPLATE_NOT_FOUND"
   | "SENDER_NOT_ALLOWED"
   | "RECIPIENT_NOT_ALLOWED"
   | "RECIPIENT_SYNTAX"
@@ -128,29 +147,45 @@ Local development is the only exception: `mise run dev-staging` sets `ENVIRONMEN
 | `to`              | text | Yes         | Exactly one valid address in v1.                                       |
 | `subject`         | text | Yes         | 1–255 characters; no CR/LF or control characters.                      |
 | `content`         | text | Conditional | Direct body; exactly one body source is required.                      |
-| `template`        | text | Conditional | Literal template with `{{key}}` placeholders; requires `templateData`. |
-| `templateData`    | text | Conditional | JSON object with flat string values; required with `template`.         |
-| `contentType`     | text | Yes         | `text/plain` or `text/html`.                                           |
+| `template`        | text | Conditional | Inline template with `{{key}}` placeholders; requires `templateData`.  |
+| `templateId`      | text | Conditional | Admin-managed stored Liquid template ID; requires `templateData`.      |
+| `templateData`    | text | Conditional | JSON object; shape depends on the body source.                         |
+| `contentType`     | text | Yes         | `text/plain` or `text/html`; must match a stored template.             |
 | `attachment`      | file | No          | Binary part; filename and MIME type are required.                      |
 
-Exactly one body source is required: either `content`, or `template` together
-with `templateData`. Sending neither, both, `template` without `templateData`,
-or `templateData` without `template` returns `400 TEMPLATE_VALIDATION_ERROR`.
-`templateData` must be a text part containing a JSON object; uploading it as a
-file is rejected. It is required even when the template has no placeholders;
-send `{}` in that case. Unreferenced properties are allowed. Values must be
-strings; numbers, booleans, `null`, arrays, and nested objects are rejected.
+Exactly one body source is required: `content`, `template` with
+`templateData`, or `templateId` with `templateData`. Sending none, more than
+one, a template without data, or data without a template returns `400
+TEMPLATE_VALIDATION_ERROR`. `templateData` must be a text part containing a
+JSON object; uploading it as a file is rejected. It is required even when the
+template has no variables; send `{}` in that case.
 
-Template placeholders are exactly `{{key}}` with keys matching
-`[A-Za-z_][A-Za-z0-9_]*`. Missing variables, nested paths, directives, and
-malformed or unclosed placeholders are rejected before hashing or sending, and
-the rendered body must be non-empty. Rendering is deterministic and runs before
-idempotency hashing, so providers receive the existing normalized
-`content`/`contentType` representation.
+For an inline `template`, `templateData` values must be flat strings.
+Placeholders are exactly `{{key}}` with keys matching
+`[A-Za-z_][A-Za-z0-9_]*`; missing variables, nested paths, directives, and
+malformed or unclosed placeholders are rejected before hashing or sending.
+Inline templates are capped at 10,000 placeholders.
 
-Templates are capped at 10,000 placeholders. Raw template input, the rendered
-body, and the aggregate message are each bounded by the 20 MB limit. Exceeding
-any bound returns `413 PAYLOAD_TOO_LARGE` without a provider call.
+For a stored `templateId`, `templateData` may contain nested objects, arrays,
+strings, finite numbers, booleans, and null. The stored template is rendered
+with Liquid conditionals, loops, and statements. Missing variables and unknown
+filters fail closed. Stored templates are admin-managed content in D1; there is
+no public create/update/delete API. An unknown ID returns `404
+TEMPLATE_NOT_FOUND`; a content-type mismatch, invalid data, or render failure
+returns `400 TEMPLATE_VALIDATION_ERROR`.
+
+Stored HTML templates escape all output. The Liquid `raw` tag and `raw` filter
+are rejected, as are date and random filters, so rendering stays deterministic
+and cannot bypass escaping. Callers still own template safety: validate URL
+values such as `{{link}}` and do not place variables in scripts, CSS, or event
+handlers and assume they are safe.
+
+Rendering runs before idempotency hashing, so providers receive the existing
+normalized `content`/`contentType` representation. Inline template input, the
+rendered body, and the aggregate message are bounded by the 20 MB limit;
+exceeding a bound returns `413 PAYLOAD_TOO_LARGE` without a provider call.
+Stored template input and output use the same limits, plus Liquid parse/render
+safeguards.
 
 Exactly one `attachment` part is allowed. The filename must not contain path separators or control characters. The decoded total request size, including the attachment, must not exceed 20 MB. The attachment itself must not exceed 20 MB.
 
@@ -174,6 +209,7 @@ Exactly one `attachment` part is allowed. The filename must not contain path sep
 | `400`       | Malformed multipart, missing field, invalid body source, or template failure.     |
 | `401`       | Missing or invalid Cloudflare Access JWT.                                         |
 | `403`       | Authenticated but sender, recipient, or caller is not allowed.                    |
+| `404`       | HTTP interface disabled, route not found, or stored template not found.           |
 | `405`       | HTTP method other than `POST`.                                                    |
 | `409`       | Idempotency key reused with a different request hash.                             |
 | `413`       | Total decoded payload or attachment exceeds 20 MB.                                |
@@ -235,20 +271,26 @@ Inserted values are not re-scanned for placeholders; a value that contains `{{..
 - Subject must be non-empty and at most 255 characters.
 - `contentType` selects exactly one body representation.
 - Direct `content` must be non-empty.
-- A template body is rendered with flat, string-valued `templateData`. Every
-  `{{key}}` occurrence is replaced; a referenced key absent from the data is an
-  error, not an empty string.
-- For `text/plain`, values are inserted literally. For `text/html`, only the
-  inserted values are escaped (`&`, `<`, `>`, `"`, `'`); the template markup is
-  not sanitized or rewritten.
-- Escaping is not context-aware sanitization. Callers must supply a safe
-  template, validate URL-valued placeholders (for example, require HTTPS for
-  `{{link}}`), and must not place placeholders in script, CSS, event-handler, or
-  other special contexts and assume they are safe.
+- An inline template is rendered with flat, string-valued `templateData`.
+  Every `{{key}}` occurrence is replaced; a referenced key absent from the data
+  is an error, not an empty string.
+- A stored template is rendered with Liquid and nested `templateData`.
+  Conditionals, loops, and statements are supported; missing variables and
+  unknown filters fail closed.
+- For `text/plain`, values are inserted literally. For `text/html`, inserted
+  values are escaped; stored HTML templates escape all output. The template
+  markup itself is not sanitized or rewritten.
+- Stored HTML templates reject the Liquid `raw` tag/filter and date/random
+  filters, so rendering is deterministic and cannot bypass escaping.
+- Escaping is not context-aware sanitization. Callers and template authors must
+  supply a safe template, validate URL-valued variables (for example, require
+  HTTPS for `{{link}}`), and must not place variables in script, CSS,
+  event-handler, or other special contexts and assume they are safe.
 - Template rendering runs before the canonical request hash. Providers receive
   only the final normalized body.
-- Raw templates, template data, rendered bodies, and subjects are excluded from
-  D1 and logs.
+- Inline templates, caller-supplied template data, rendered bodies, and
+  subjects are excluded from D1 and logs. Admin-managed stored template content
+  and IDs are persisted in D1; caller data and rendered output are not.
 
 ### Attachment
 
@@ -303,11 +345,15 @@ A failure before step 9 does not call a provider. The idempotency lookup runs be
 - RPC requires a Service Binding and an explicit caller allowlist.
 - Never accept a provider name, broker, source kind, or caller identity from the request body.
 - Never log request bodies, templates, template data, rendered output, addresses, subjects, attachments, tokens, or raw provider responses.
-- Never store plaintext addresses or message content in D1.
+- Never store plaintext addresses or caller message content in D1. The
+  admin-managed `stored_templates` table is the documented exception for curated
+  template source.
 - Reject CR/LF injection, path traversal, malformed MIME, and unsupported media types.
-- Template rendering performs own-property string lookup only. It does not merge
-  context objects, resolve prototype or nested paths, evaluate expressions, load
-  code or modules, or perform filesystem or network access.
+- Inline template rendering performs own-property string lookup only and does
+  not resolve nested paths. Stored Liquid templates resolve nested JSON paths
+  and support conditionals/loops, but do not load code or modules, access the
+  filesystem or network, or use includes/layouts/partials; `raw` and
+  date/random filters are rejected.
 
 ## Compatibility
 

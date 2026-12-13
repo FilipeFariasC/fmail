@@ -61,15 +61,19 @@ The fields below are shared by RPC and HTTP. The shared contract is in [`docs/ap
 | `to`              | Yes         | One recipient in the initial scope.         |
 | `subject`         | Yes         | Email subject.                              |
 | `content`         | Conditional | Plain-text or HTML body; one body source.   |
-| `template`        | Conditional | Literal template with `{{key}}` variables.  |
-| `templateData`    | Conditional | Flat string object; required with template. |
+| `template`        | Conditional | Inline template with `{{key}}` variables.   |
+| `templateId`      | Conditional | Stored Liquid template ID; with data.       |
+| `templateData`    | Conditional | JSON object; shape depends on body source.  |
 | `contentType`     | Yes         | `text/plain` or `text/html`.                |
 | `attachment`      | No          | One bounded binary attachment.              |
 
-Send exactly one body source: either `content`, or `template` together with
-`templateData`. For HTTP, `templateData` is a text part containing a JSON
-object. Missing variables, nested paths, directives, and malformed placeholders
-are rejected before hashing or sending.
+Send exactly one body source: `content`, an inline `template` with flat
+string `templateData`, or a stored `templateId` with nested JSON `templateData`.
+For HTTP, `templateData` is a text part containing a JSON object. Stored
+templates are admin-managed Liquid records in D1 and support conditionals,
+loops, and statements; the `raw` tag/filter and date/random filters are
+rejected. Missing variables, malformed inline placeholders, and unknown stored
+template IDs fail before hashing or sending.
 
 The maximum decoded message size, including the attachment, is **20 MB** (`20_000_000` bytes). AWS SES has its own 10 MB limit; larger messages may be rejected by SES and fall through to Cloudflare when it is enabled.
 
@@ -80,7 +84,7 @@ The maximum decoded message size, including the attachment, is **20 MB** (`20_00
 - MX lookup for the recipient domain.
 - Known provider suppression-list checks.
 - Rejection of CR/LF header injection, unsafe filenames, and dangerous MIME types.
-- Exactly one body source; template placeholders must resolve, and inserted HTML values are escaped.
+- Exactly one body source; templates must resolve, stored templates must match `contentType`, and inserted HTML values are escaped.
 - Total and per-attachment size limits.
 - Sender restricted to configured identities.
 
@@ -229,7 +233,7 @@ Secrets/sensitive configuration: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `
 1. Create the separate D1 databases and sending identities; follow the [deployment recipe](docs/deployment.md).
 2. Copy `wrangler.jsonc.example` to `wrangler.jsonc` (it is gitignored), then replace the D1 IDs and environment values.
 3. Set each environment's secrets with `wrangler secret put --env <staging|production>`.
-4. Apply migrations: `mise run db-migrate-staging` and `mise run db-migrate-production`.
+4. Apply migrations: `mise run db-migrate-staging` and `mise run db-migrate-production` (includes the stored-template table).
 5. Validate builds: `mise run dry-run-staging` and `mise run dry-run-production`.
 6. Publish staging first: `mise run deploy-staging`, or run the manual `deploy:staging` job in GitLab.
 7. Verify a controlled send, then publish production: `mise run deploy-production`, or run the manual `deploy:production` job.
@@ -267,4 +271,5 @@ The project uses GitLab as the source of truth and GitHub as a mirror, with `ori
 - Cloudflare Email Service requires a configured sending domain and may restrict recipients by plan.
 - `UNKNOWN` requires manual reconciliation and is never retried automatically.
 - Production HTTP remains disabled by default; staging is RPC-only until HTTP is explicitly enabled behind Access.
+- Stored templates have no management API or UI; administrators edit the D1 table directly.
 - Backup, provider retention, and privacy review still need to be completed.

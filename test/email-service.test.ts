@@ -5,15 +5,18 @@ import { Hasher } from "../src/domain/hash";
 import { DohMxResolver } from "../src/mx/doh";
 import type { MxResolver } from "../src/mx/resolver";
 import { D1SendRepository } from "../src/storage/d1-repository";
+import { LiquidTemplateRenderer } from "../src/templates/liquid-renderer";
 import { resetDatabase } from "./database";
 import {
   FakeMxResolver,
   FakeProvider,
+  FakeTemplateRepository,
   FixedClock,
   receiverCheckedFetch,
   SequentialIds,
   serviceConfig,
   validInput,
+  validStoredTemplateInput,
   validTemplateInput,
 } from "./helpers";
 
@@ -26,19 +29,23 @@ function buildService(
   options: {
     mx?: MxResolver;
     config?: ReturnType<typeof serviceConfig>;
+    templates?: FakeTemplateRepository;
   } = {},
 ) {
   const repository = new D1SendRepository(env.DB);
+  const templates = options.templates ?? new FakeTemplateRepository();
   const service = new EmailService({
     config: options.config ?? serviceConfig(),
     repository,
+    templates,
+    templateRenderer: new LiquidTemplateRenderer(),
     providers: [aws, cloudflare],
     hasher: new Hasher(hashKey),
     mxResolver: options.mx ?? new FakeMxResolver(true),
     clock: new FixedClock(now),
     ids: new SequentialIds(),
   });
-  return { service, repository };
+  return { service, repository, templates };
 }
 
 describe("EmailService", () => {
@@ -383,6 +390,187 @@ describe("EmailService", () => {
       "canary-template-failure-subject",
       "canary-template-failure",
       "canary-data-failure",
+    ]) {
+      expect(logged).not.toContain(canary);
+      expect(persisted).not.toContain(canary);
+    }
+  });
+
+  it("renders a stored template before provider delivery", async () => {
+    const aws = new FakeProvider("aws-ses", {
+      kind: "accepted",
+      messageId: "aws-message",
+    });
+    const cloudflare = new FakeProvider("cloudflare-email", {
+      kind: "accepted",
+      messageId: "cloudflare-message",
+    });
+    const templates = new FakeTemplateRepository();
+    templates.add({
+      templateId: "welcome",
+      content: "Hi {{ name }}",
+      contentType: "text/plain",
+      createdAt: "2026-12-13T00:00:00.000Z",
+      updatedAt: "2026-12-13T00:00:00.000Z",
+    });
+    const { service } = buildService(aws, cloudflare, { templates });
+
+    const result = await service.send(
+      validStoredTemplateInput({
+        templateData: { name: "Ada" },
+        contentType: "text/plain",
+      }),
+      { kind: "internal", identityHmac: null },
+    );
+
+    expect(result.status).toBe("SENT");
+    expect(aws.sendCount).toBe(1);
+    expect(aws.sentEmails[0]?.content).toBe("Hi Ada");
+  });
+
+  it("fails a missing stored template before any record, MX, or provider call", async () => {
+    const aws = new FakeProvider("aws-ses", {
+      kind: "accepted",
+      messageId: "aws-message",
+    });
+    const cloudflare = new FakeProvider("cloudflare-email", {
+      kind: "accepted",
+      messageId: "cloudflare-message",
+    });
+    const mx = new FakeMxResolver(true);
+    const { service, repository } = buildService(aws, cloudflare, { mx });
+    const input = validStoredTemplateInput({ templateId: "missing" });
+
+    const result = await service.send(input, { kind: "internal", identityHmac: null });
+
+    expect(result.status).toBe("ERROR");
+    expect(result.errorCode).toBe("TEMPLATE_NOT_FOUND");
+    expect(result.sendId).toBeNull();
+    expect(aws.sendCount).toBe(0);
+    expect(mx.lookupCount).toBe(0);
+
+    const record = await repository.findByIdempotencyKey(
+      await new Hasher(hashKey).hmac(input.idempotencyKey),
+    );
+    expect(record).toBeNull();
+  });
+
+  it("treats a stored template and equivalent direct content as the same request", async () => {
+    const aws = new FakeProvider("aws-ses", {
+      kind: "accepted",
+      messageId: "aws-message",
+    });
+    const cloudflare = new FakeProvider("cloudflare-email", {
+      kind: "accepted",
+      messageId: "cloudflare-message",
+    });
+    const mx = new FakeMxResolver(true);
+    const templates = new FakeTemplateRepository();
+    templates.add({
+      templateId: "welcome",
+      content: "Hello {{ name }}",
+      contentType: "text/plain",
+      createdAt: "2026-12-13T00:00:00.000Z",
+      updatedAt: "2026-12-13T00:00:00.000Z",
+    });
+    const { service } = buildService(aws, cloudflare, { mx, templates });
+
+    const first = await service.send(
+      validInput({ content: "Hello world", contentType: "text/plain" }),
+      { kind: "internal", identityHmac: null },
+    );
+    const second = await service.send(
+      validStoredTemplateInput({
+        templateData: { name: "world" },
+        contentType: "text/plain",
+      }),
+      { kind: "internal", identityHmac: null },
+    );
+
+    expect(first.status).toBe("SENT");
+    expect(second.duplicate).toBe(true);
+    expect(second.sendId).toBe(first.sendId);
+    expect(aws.sendCount).toBe(1);
+    expect(mx.lookupCount).toBe(1);
+  });
+
+  it("rejects a stored template that tries to bypass HTML escaping", async () => {
+    const aws = new FakeProvider("aws-ses", {
+      kind: "accepted",
+      messageId: "aws-message",
+    });
+    const cloudflare = new FakeProvider("cloudflare-email", {
+      kind: "accepted",
+      messageId: "cloudflare-message",
+    });
+    const mx = new FakeMxResolver(true);
+    const templates = new FakeTemplateRepository();
+    templates.add({
+      templateId: "welcome",
+      content: "{% raw %}{{ name }}{% endraw %}",
+      contentType: "text/html",
+      createdAt: "2026-12-13T00:00:00.000Z",
+      updatedAt: "2026-12-13T00:00:00.000Z",
+    });
+    const { service } = buildService(aws, cloudflare, { mx, templates });
+
+    const result = await service.send(validStoredTemplateInput(), {
+      kind: "internal",
+      identityHmac: null,
+    });
+
+    expect(result.status).toBe("ERROR");
+    expect(result.errorCode).toBe("TEMPLATE_VALIDATION_ERROR");
+    expect(result.sendId).toBeNull();
+    expect(aws.sendCount).toBe(0);
+    expect(mx.lookupCount).toBe(0);
+  });
+
+  it("does not log or persist stored template content or data", async () => {
+    const spies = (["log", "warn", "error"] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => undefined),
+    );
+    const aws = new FakeProvider("aws-ses", {
+      kind: "accepted",
+      messageId: "aws-message",
+    });
+    const cloudflare = new FakeProvider("cloudflare-email", {
+      kind: "accepted",
+      messageId: "cloudflare-message",
+    });
+    const templates = new FakeTemplateRepository();
+    templates.add({
+      templateId: "welcome",
+      content: "canary-stored-content {{ name }}",
+      contentType: "text/plain",
+      createdAt: "2026-12-13T00:00:00.000Z",
+      updatedAt: "2026-12-13T00:00:00.000Z",
+    });
+    const { service } = buildService(aws, cloudflare, { templates });
+
+    await service.send(
+      validStoredTemplateInput({
+        idempotencyKey: "canary-stored-key-123456",
+        subject: "canary-stored-subject",
+        templateData: { name: "canary-stored-data" },
+        contentType: "text/plain",
+      }),
+      { kind: "internal", identityHmac: null },
+    );
+
+    const logged = spies
+      .flatMap((spy) => spy.mock.calls)
+      .map((args) => args.map((argument) => JSON.stringify(argument)).join(" "))
+      .join(" ");
+    const rows = await env.DB.prepare("SELECT * FROM send_requests").all();
+    const attempts = await env.DB.prepare("SELECT * FROM provider_attempts").all();
+    const persisted = JSON.stringify([rows.results, attempts.results]);
+
+    for (const canary of [
+      "canary-stored-content",
+      "canary-stored-data",
+      "canary-stored-key-123456",
+      "canary-stored-subject",
     ]) {
       expect(logged).not.toContain(canary);
       expect(persisted).not.toContain(canary);

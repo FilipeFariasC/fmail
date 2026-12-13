@@ -6,7 +6,9 @@ import type { Env } from "../env";
 import { CloudflareAccessVerifier, LocalAccessVerifier, type AccessVerifier } from "../http/access";
 import { DohMxResolver } from "../mx/doh";
 import { D1SendRepository } from "../storage/d1-repository";
+import { D1TemplateRepository } from "../storage/d1-template-repository";
 import type { SendRepository } from "../storage/repository";
+import { LiquidTemplateRenderer } from "../templates/liquid-renderer";
 import { EmailService } from "./email-service";
 import { createProviders } from "./providers";
 
@@ -23,10 +25,13 @@ export function createContainer(env: Env): AppContainer {
   const config = parseConfig(env);
   const hasher = new Hasher(config.hashKey);
   const repository = new D1SendRepository(env.DB);
+  const templates = new D1TemplateRepository(env.DB);
   const providers = createProviders(env, config);
   const emailService = new EmailService({
     config,
     repository,
+    templates,
+    templateRenderer: new LiquidTemplateRenderer(),
     providers,
     hasher,
     mxResolver: new DohMxResolver(),

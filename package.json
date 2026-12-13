@@ -26,8 +26,8 @@
     "check": "yarn run typecheck && yarn run lint && yarn run format && yarn run check:html-template && yarn run test",
     "db:migrate:local": "wrangler d1 migrations apply fmail --local",
     "db:migrate:staging:local": "wrangler d1 migrations apply fmail-staging --local --env staging",
-    "db:migrate:staging": "wrangler d1 migrations apply fmail-staging --remote",
-    "db:migrate:production": "wrangler d1 migrations apply fmail-production --remote"
+    "db:migrate:staging": "wrangler d1 migrations apply fmail-staging --remote --env staging",
+    "db:migrate:production": "wrangler d1 migrations apply fmail-production --remote --env production"
   },
   "dependencies": {
     "aws4fetch": "1.0.20",

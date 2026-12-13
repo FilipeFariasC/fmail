@@ -224,6 +224,33 @@ terminal before any provider call and creates no send record. Do not store
 caller data or rendered output in `stored_templates`; the table is for curated
 template source only. There is no automatic retention deletion for this table.
 
+### Example template and request
+
+[`examples/stored-templates/order-confirmation.sql`](../examples/stored-templates/order-confirmation.sql)
+is a ready-to-load template that uses conditionals, `case`, `capture`, loops
+with `for`-`else`, nested objects, and arithmetic. Its sample data is in
+[`order-confirmation.data.json`](../examples/stored-templates/order-confirmation.data.json),
+and [`examples/http/send-order-confirmation.sh`](../examples/http/send-order-confirmation.sh)
+sends it as a multipart HTTP request with `templateId` and `templateData`.
+
+```sh
+mise run db-migrate-staging-local
+wrangler d1 execute fmail-staging --local --env staging \
+  --file examples/stored-templates/order-confirmation.sql
+
+# Terminal 1: start the local Worker
+mise run dev-staging
+
+# Terminal 2: send the request
+FROM=sender@example.com TO=you@example.com \
+  bash examples/http/send-order-confirmation.sh
+```
+
+Because `strictVariables` is enabled, every key the template references must
+exist in the data, even inside `{% if %}` or behind `default`. Send `null`,
+`false`, or `[]` for optional values; a missing key returns
+`TEMPLATE_VALIDATION_ERROR`. A live send needs a real `TO` mailbox.
+
 ## Deployment
 
 Before the first deploy, copy `wrangler.jsonc.example` to `wrangler.jsonc` and fill in the D1 IDs. The real file is gitignored.

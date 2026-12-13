@@ -12,8 +12,8 @@ sast:
   stage: test
 verify:
   stage: test
-  # Pinned to the same Node version as mise.toml instead of the mutable node:22 tag.
-  image: node:22.23.5
+  # Pinned to the same Node version as mise.toml instead of a mutable tag.
+  image: node:24.24.0
   script:
     - npm ci
     - npm run check

@@ -184,9 +184,43 @@ aws sesv2 create-configuration-set \
 
 The configuration set must exist in the same region as the verified SES identity. Set `AWS_SES_CONFIGURATION_SET` as a Worker secret in the matching environment to the name you created. If you do not want a configuration set, omit the secret.
 
-### Optional event destination
+### Optional event destinations
 
-Bounce and complaint event publishing can be added for monitoring or future reconciliation. FMail does not consume these events in this version.
+Event publishing is optional and AWS-side only: FMail does not consume these events in this version. Two complementary destinations cover the failure events **hard bounces**, **complaints**, **delivery delays**, **rejects**, and **rendering failures**:
+
+- **CloudWatch** publishes aggregated **metrics**, which drive alarms.
+- **EventBridge** carries detailed **event records**, which can be written to **CloudWatch Logs** for analytics with Logs Insights.
+
+Use separate destinations, log groups, and metric dimensions per environment. Do not mix staging and production events. Replace `ACCOUNT_ID`, the configuration-set name, and the profile with your values.
+
+#### CloudWatch metrics destination
+
+SES publishes the metrics `Bounce`, `Complaint`, `DeliveryDelay`, `Reject`, and `RenderingFailure` under the `AWS/SES` namespace. `Bounce` covers hard bounces; soft bounces appear only after SES stops retrying. `RenderingFailure` applies to SES-templated email, and FMail renders templates itself, so it normally stays zero. `Reject` is an SES virus/policy rejection, not an FMail validation error.
+
+```sh
+aws sesv2 create-configuration-set-event-destination \
+  --configuration-set-name email-service-staging \
+  --event-destination-name fmail-cloudwatch \
+  --event-destination '{
+    "Enabled": true,
+    "MatchingEventTypes": ["BOUNCE", "COMPLAINT", "DELIVERY_DELAY", "REJECT", "RENDERING_FAILURE"],
+    "CloudWatchDestination": {
+      "DimensionConfigurations": [
+        {
+          "DimensionName": "ses:configuration-set",
+          "DimensionValueSource": "MESSAGE_TAG",
+          "DefaultDimensionValue": "email-service-staging"
+        }
+      ]
+    }
+  }' \
+  --region us-east-1 \
+  --profile fmail-staging
+```
+
+Each unique combination of event type, dimension name, and dimension value is a separate billable CloudWatch detailed metric, so keep dimensions low-cardinality. Never use a recipient address as a dimension.
+
+#### EventBridge destination
 
 ```sh
 aws sesv2 create-configuration-set-event-destination \
@@ -194,7 +228,7 @@ aws sesv2 create-configuration-set-event-destination \
   --event-destination-name fmail-events \
   --event-destination '{
     "Enabled": true,
-    "MatchingEventTypes": ["BOUNCE", "COMPLAINT"],
+    "MatchingEventTypes": ["BOUNCE", "COMPLAINT", "DELIVERY_DELAY", "REJECT", "RENDERING_FAILURE"],
     "EventBridgeDestination": {
       "EventBusArn": "arn:aws:events:us-east-1:ACCOUNT_ID:event-bus/default"
     }
@@ -203,7 +237,74 @@ aws sesv2 create-configuration-set-event-destination \
   --profile fmail-staging
 ```
 
-Use a separate event destination or SNS topic per environment. Do not mix staging and production events.
+EventBridge delivers SES events to the default bus with `source` = `aws.ses` and these `detail-type` values: `Email Bounced`, `Email Complaint Received`, `Email Delivery Delayed`, `Email Rejected`, and `Email Rendering Failed`. Delivery is best-effort and may be out of order.
+
+#### CloudWatch Logs target for analytics
+
+Create a log group with a bounded retention period, allow EventBridge to write to it, and add the rule and target:
+
+```sh
+aws logs create-log-group --log-group-name /fmail/staging/ses-events --region us-east-1 --profile fmail-staging
+aws logs put-retention-policy --log-group-name /fmail/staging/ses-events --retention-in-days 30 --region us-east-1 --profile fmail-staging
+
+aws logs put-resource-policy \
+  --policy-name fmail-staging-ses-events \
+  --policy-document '{
+    "Version": "2012-10-17",
+    "Statement": [{
+      "Effect": "Allow",
+      "Principal": { "Service": "events.amazonaws.com" },
+      "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+      "Resource": "arn:aws:logs:us-east-1:ACCOUNT_ID:log-group:/fmail/staging/ses-events:*"
+    }]
+  }' \
+  --region us-east-1 \
+  --profile fmail-staging
+
+aws events put-rule \
+  --name fmail-staging-ses-failures \
+  --event-pattern '{
+    "source": ["aws.ses"],
+    "detail-type": ["Email Bounced", "Email Complaint Received", "Email Delivery Delayed", "Email Rejected", "Email Rendering Failed"]
+  }' \
+  --region us-east-1 \
+  --profile fmail-staging
+
+aws events put-targets \
+  --rule fmail-staging-ses-failures \
+  --targets '[{
+    "Id": "ses-events-to-cloudwatch-logs",
+    "Arn": "arn:aws:logs:us-east-1:ACCOUNT_ID:log-group:/fmail/staging/ses-events"
+  }]' \
+  --region us-east-1 \
+  --profile fmail-staging
+```
+
+SES event payloads include recipient addresses under `detail.mail.destination`. To keep addresses out of stored logs, add an `InputTransformer` to the target that emits only fields such as `detail-type`, `detail.mail.messageId`, `detail.mail.timestamp`, `detail.bounce.bounceType`, and `detail.deliveryDelay.delayType`. Otherwise treat the log group as personal-data storage: restrict access, set retention, and document deletion.
+
+Example Logs Insights queries:
+
+```sql
+-- Counts by SES event type
+fields @timestamp, `detail-type`
+| stats count() as events by `detail-type`
+| sort events desc
+
+-- Hard bounces by subtype
+fields @timestamp, detail.bounce.bounceType, detail.bounce.bounceSubType
+| filter `detail-type` = "Email Bounced"
+| stats count() as bounces by detail.bounce.bounceType, detail.bounce.bounceSubType
+
+-- Delivery delays by type
+fields @timestamp, detail.deliveryDelay.delayType
+| filter `detail-type` = "Email Delivery Delayed"
+| stats count() as delays by detail.deliveryDelay.delayType
+
+-- Rejects, complaints, and rendering failures
+fields @timestamp, `detail-type`
+| filter `detail-type` in ["Email Rejected", "Email Complaint Received", "Email Rendering Failed"]
+| stats count() as events by `detail-type`
+```
 
 ## 8. Create least-privilege AWS credentials
 

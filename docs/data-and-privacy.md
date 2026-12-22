@@ -125,6 +125,14 @@ Forbidden:
 
 Redaction tests must prove these fields never appear in application logs or stored errors.
 
+### AWS-side SES event logs
+
+CloudWatch event destinations for an SES configuration set publish aggregate metrics only, dimensioned by configuration set (never by recipient). EventBridge event records and any CloudWatch Logs target are a separate AWS processor surface outside FMail's application logs:
+
+- SES event payloads can contain recipient and sender addresses (`detail.mail.destination`, `detail.mail.source`).
+- Use an EventBridge input transformer to omit addresses before storing events, or treat the log group as personal-data storage with restricted access, documented retention, and deletion.
+- FMail's own logs remain redacted as above; enabling SES event publishing does not change FMail's logging behavior.
+
 ## Testing
 
 - Use synthetic addresses, content, and attachments only.

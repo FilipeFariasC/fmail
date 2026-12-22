@@ -103,7 +103,7 @@ aws sesv2 create-configuration-set \
   --region us-east-1
 ```
 
-The names above are examples; use your own per-environment names. The configuration set must exist in the same region as the verified SES identity. To publish bounce/complaint events, add an event destination (for example EventBridge) in AWS. FMail does not consume those events in this version; they are for monitoring and future reconciliation.
+The names above are examples; use your own per-environment names. The configuration set must exist in the same region as the verified SES identity. To publish bounce, complaint, delivery-delay, reject, and rendering-failure events, add a CloudWatch event destination for metrics and an EventBridge destination for detailed event logs. FMail does not consume those events in this version; they are for monitoring and future reconciliation. See [`manual-cloud-setup.md`](manual-cloud-setup.md#optional-event-destinations) for the commands and [`operations.md`](operations.md#ses-event-metrics-and-alarms) for alarm guidance.
 
 Set `AWS_SES_CONFIGURATION_SET` as a Worker secret in step 5 to the name you created. If you do not use a configuration set, omit the secret.
 

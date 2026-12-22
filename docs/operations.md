@@ -200,9 +200,41 @@ Alert on:
 - Access authentication failures;
 - D1 errors;
 - retention job failure;
-- unexpected 5xx rate.
+- unexpected 5xx rate;
+- SES bounce, complaint, delivery-delay, reject, and rendering-failure rates (AWS-side).
 
 Dashboards must use aggregate counts only. Do not add address, subject, content, template, template data, rendered output, or attachment dimensions.
+
+### SES event metrics and alarms
+
+When `AWS_SES_CONFIGURATION_SET` is set and the configuration set has a CloudWatch event destination, SES publishes fine-grained metrics under `AWS/SES`, dimensioned by `ses:configuration-set`. See [`manual-cloud-setup.md`](manual-cloud-setup.md#optional-event-destinations) for the destination setup and the EventBridge-to-CloudWatch-Logs path for detailed event analytics.
+
+| Metric             | SES event         | Meaning                                                                   |
+| ------------------ | ----------------- | ------------------------------------------------------------------------- |
+| `Bounce`           | Hard bounce       | Recipient server permanently rejected; soft bounces appear after retries  |
+| `Complaint`        | Complaint         | Recipient marked the message as spam                                      |
+| `DeliveryDelay`    | Delivery delay    | Temporary delivery problem, for example a full mailbox                    |
+| `Reject`           | Reject            | SES rejected the message (virus or policy), not an FMail validation error |
+| `RenderingFailure` | Rendering failure | SES template rendering failed; normally zero because FMail renders first  |
+
+Example alarm (thresholds are illustrative; tune them per environment):
+
+```sh
+aws cloudwatch put-metric-alarm \
+  --alarm-name fmail-staging-bounce-count \
+  --namespace AWS/SES \
+  --metric-name Bounce \
+  --dimensions Name=ses:configuration-set,Value=email-service-staging \
+  --statistic Sum --period 300 --evaluation-periods 1 \
+  --threshold 5 --comparison-operator GreaterThanThreshold \
+  --alarm-actions arn:aws:sns:us-east-1:ACCOUNT_ID:fmail-alerts \
+  --region us-east-1 \
+  --profile fmail-staging
+```
+
+Prefer rates (for example `Bounce / Send`) using metric math over raw counts, and keep thresholds low for complaints, which are reputation-sensitive.
+
+These are AWS-side signals. FMail does not consume them in this version; SES suppression-list checks at send time remain the enforcement mechanism. EventBridge event records may contain recipient addresses, so apply the privacy guidance in [`manual-cloud-setup.md`](manual-cloud-setup.md#cloudwatch-logs-target-for-analytics).
 
 ## Stored templates
 

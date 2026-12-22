@@ -243,7 +243,7 @@ migrate to the top-level members.
 
 Messages must not echo addresses, message content, provider responses, stack traces, or secrets. Template body-source, syntax, and rendering failures return `400` with `TEMPLATE_VALIDATION_ERROR`.
 
-The HTTP error representation changed in HTTP API version `1.2.0` from a custom nested `error` object to RFC 9457 Problem Details. RPC results and `FmailErrorCode` values did not change.
+The HTTP error representation changed in HTTP API version `1.2.0` from a custom nested `error` object to RFC 9457 Problem Details. RPC results and `FmailErrorCode` values did not change. The `Problem` struct in [`../schema/fmail.capnp`](../schema/fmail.capnp) mirrors this body for reference.
 
 Inserted values are not re-scanned for placeholders; a value that contains `{{...}}` is inserted literally.
 

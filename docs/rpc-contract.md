@@ -33,9 +33,10 @@ The contract is expressed through ordinary TypeScript:
 4. Arguments and return values use structured-clone-compatible values.
 
 In other words, Cap'n Proto is the wire protocol underneath Workers RPC, not the
-application-level interface definition. FMail therefore maintains no `.capnp`
-file. The TypeScript types in this document and the entrypoint source are the
-interface definition.
+application-level interface definition. FMail therefore ships
+[`../schema/fmail.capnp`](../schema/fmail.capnp) as a recommended, non-normative
+reference schema; Workers RPC does not consume it. The TypeScript types in this
+document and the entrypoint source remain the interface definition.
 
 References:
 
@@ -443,15 +444,63 @@ The contract version is `1.3.0`.
 - Removing or renaming a field, changing a status meaning, or changing an error
   code requires a contract version change and coordinated caller migration.
 - The TypeScript types in this document and the entrypoint source are the
-  source of truth. There is no `.capnp` schema to version.
+  source of truth. [`schema/fmail.capnp`](../schema/fmail.capnp) is a
+  recommended reference schema that tracks the contract version; it is not
+  loaded by Workers RPC.
 - Deploy callers and FMail in an order that keeps the binding contract
   compatible. Use staging before production.
+
+## Cap'n Proto reference schema
+
+[`../schema/fmail.capnp`](../schema/fmail.capnp) mirrors this contract in the
+Cap'n Proto schema language, which is the wire protocol underneath Workers RPC.
+It is recommended for documentation and interoperability, not required:
+
+- It is **non-normative**. Workers RPC does not read it; this document's
+  TypeScript types and `src/index.ts` are authoritative.
+- It tracks the contract version (`const contractVersion`) and uses permanent
+  field numbers. Add new members with the next number; never renumber or
+  retype existing fields.
+- It covers the shared send input (direct content, inline template, stored
+  template), the result, error codes, the HTTP problem body, and server-set
+  request source metadata.
+- Optional TypeScript fields (`fromDisplayName`, `attachment`, `broker`,
+  `errorCode`, `sendId`, `providerMessageId`, `identityHmac`) use wrapper
+  structs because Cap'n Proto has no nullable fields. An unset wrapper means
+  `undefined` or `null`.
+- It expresses structure only. Lengths, patterns, byte limits, allowlists, and
+  provider configuration are enforced in `src/domain/validation.ts` and
+  `src/config.ts`, not by the schema.
+
+Mapping of the main types:
+
+| Cap'n Proto                          | TypeScript                                                                       |
+| ------------------------------------ | -------------------------------------------------------------------------------- |
+| `SendEmailInput`                     | `SendEmailRequest \| TemplateSendEmailRequest \| StoredTemplateSendEmailRequest` |
+| `SendEmailInput.body.content`        | `content: string`                                                                |
+| `SendEmailInput.body.inlineTemplate` | `template` + `templateData: Record<string, string>`                              |
+| `SendEmailInput.body.storedTemplate` | `templateId` + `templateData: TemplateData`                                      |
+| `SendEmailResult`                    | `SendEmailResult`                                                                |
+| `ErrorCode`                          | `FmailErrorCode`                                                                 |
+| `Problem`                            | HTTP `application/problem+json` body                                             |
+| `RequestSource`                      | `RequestSource` used in D1 records                                               |
+
+Enum values use camelCase in Cap'n Proto and map to the TypeScript string
+literals shown in comments (for example `awsSes` is `"aws-ses"`).
+
+Validate locally with the Cap'n Proto compiler when available:
+
+```sh
+capnp compile -o- schema/fmail.capnp
+```
 
 ## Related documents
 
 - [`api-contract.md`](api-contract.md): shared request/result rules and the HTTP
   boundary.
 - [`../openapi.yaml`](../openapi.yaml): machine-readable HTTP contract.
+- [`../schema/fmail.capnp`](../schema/fmail.capnp): recommended Cap'n Proto
+  reference schema for the send contract.
 - [`architecture.md`](architecture.md): request path and component boundaries.
 - [`data-and-privacy.md`](data-and-privacy.md): stored metadata and privacy
   rules.

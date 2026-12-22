@@ -1,3 +1,6 @@
 # Generated compact output; format the source template instead.
 templates/*.min.html
 templates/*.min.html.example
+
+# Cap'n Proto schema; Prettier has no parser for it.
+schema/*.capnp
